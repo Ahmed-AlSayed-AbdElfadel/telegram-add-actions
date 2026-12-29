@@ -1103,12 +1103,15 @@ def daily_plan(settings, day=None):
     day's total across four accounts between 96 and 112 with each channel within
     about 20% of its usual share."""
     day = day or cairo_today()
-    rnd = random.Random("alloc-" + day)
+    # hashlib, not random: the runner swaps random out in some paths and the
+    # plan must never depend on that
+    import hashlib
+    seed = int(hashlib.sha256(("alloc-" + day).encode()).hexdigest(), 16)
     # every combination that keeps four accounts between 96 and 112 a day:
     # t1 12 or 14, t2 6 or 8, t3 6 or 8, never the 14/8/8 top (that is 120)
     combos = [(12, 6, 6), (12, 6, 8), (12, 8, 6), (12, 8, 8),
               (14, 6, 6), (14, 6, 8), (14, 8, 6)]
-    a, b, c = rnd.choice(combos)
+    a, b, c = combos[seed % len(combos)]
     return {"t1": a, "t2": b, "t3": c}
 
 
