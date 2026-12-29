@@ -198,7 +198,12 @@ def added_today(st):
     return int(st.get("added_by_day", {}).get(cairo_today(), 0))
 
 
-def added_today_target(st, alias):
+def added_today_target(st, alias, account=None):
+    """Adds to one channel today. With an account, only that account's own
+    adds count: each account carries its own 10/5/5 split of the day."""
+    if account:
+        by = (st.get("added_by_day_account_target") or {}).get(cairo_today()) or {}
+        return int((by.get(account) or {}).get(alias, 0))
     by_day = st.get("added_by_day_target") or {}
     return int((by_day.get(cairo_today()) or {}).get(alias, 0))
 
@@ -241,6 +246,15 @@ def mark_entered(st, uid, target_alias, half=None, account=None):
         st["added_by_day"][day] = int(st["added_by_day"].get(day, 0)) + 1
         per_target = st.setdefault("added_by_day_target", {}).setdefault(day, {})
         per_target[target_alias] = int(per_target.get(target_alias, 0)) + 1
+        if account:
+            per_acct = (st.setdefault("added_by_day_account_target", {})
+                          .setdefault(day, {}).setdefault(account, {}))
+            per_acct[target_alias] = int(per_acct.get(target_alias, 0)) + 1
+            if half:
+                per_acct_half = (st.setdefault("added_by_half_account", {})
+                                   .setdefault(day, {}).setdefault(account, {}))
+                slot_a = per_acct_half.setdefault(half, {})
+                slot_a[target_alias] = int(slot_a.get(target_alias, 0)) + 1
         if half:
             by_half = st.setdefault("added_by_half", {}).setdefault(day, {})
             slot = by_half.setdefault(half, {})
@@ -583,8 +597,10 @@ def validate_settings(s):
     run = s.get("run") or {}
     try:
         mm = int(run.get("max_minutes", 15))
-        if mm <= 0 or mm > 40:
-            errors.append("run.max_minutes must be between 1 and 40")
+        if mm <= 0 or mm > 60:
+            # 20 adds at the 121-130 s pacing need about 42 minutes, so the
+            # ceiling allows one account to do its whole day in one slot.
+            errors.append("run.max_minutes must be between 1 and 60")
     except Exception:
         errors.append("run.max_minutes must be a number")
     return errors
@@ -751,7 +767,10 @@ def half_cap(t, half):
         return 0
 
 
-def added_in_half(st, alias, half):
+def added_in_half(st, alias, half, account=None):
+    if account:
+        by = (st.get("added_by_half_account") or {}).get(cairo_today()) or {}
+        return int(((by.get(account) or {}).get(half) or {}).get(alias, 0))
     day = (st.get("added_by_half") or {}).get(cairo_today()) or {}
     return int((day.get(half) or {}).get(alias, 0))
 
@@ -766,15 +785,18 @@ def day_half(settings, now=None):
     return "morning" if now.hour < split else "evening"
 
 
-def quota_for(st, settings, idx, half, aliases):
-    """How many this target may still add in this half of the day."""
+def quota_for(st, settings, idx, half, aliases, account=None):
+    """How many this target may still add in this half of the day.
+
+    With an account, the count is that account's own: every account has its own
+    per_day and per-half places, so four accounts are four separate budgets."""
     t = settings["targets"][idx]
     alias = aliases[idx]
-    left = half_cap(t, half) - added_in_half(st, alias, half)
+    left = half_cap(t, half) - added_in_half(st, alias, half, account)
     per_day = t.get("per_day", t.get("perDay"))
     if per_day is not None:
         try:
-            left = min(left, int(per_day) - added_today_target(st, alias))
+            left = min(left, int(per_day) - added_today_target(st, alias, account))
         except Exception:
             pass
     return max(0, left)
@@ -956,7 +978,14 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
             # Cannot resolve this source: skip it and continue with the
             # remaining sources instead of ending the whole run.
             check_read_error(e, f"source {alias} resolve")
-            log(f"source {alias} skipped: cannot resolve: {type(e).__name__}")
+            # A bare numeric id only resolves for an account that is in the
+            # group, so for a new account this is normally "not a member yet",
+            # not a broken source. Say which it is.
+            who = account or "main"
+            if type(e).__name__ == "ValueError":
+                log(f"source {alias} skipped: {who} is not in it (no entity for this account)")
+            else:
+                log(f"source {alias} skipped: cannot resolve for {who}: {type(e).__name__}")
             return 0
     admins = set()
     try:
@@ -1210,15 +1239,15 @@ async def run_live(settings):
         for i in enabled_idx:
             alias = aliases[i]
             t = settings["targets"][i]
-            remaining[alias] = quota_for(st, settings, i, half, aliases)
+            remaining[alias] = max(quota_for(st, settings, i, half, aliases, a["name"]) for a in accounts)
             try:
                 per_run = int(t.get("per_run_count") or 0)
             except Exception:
                 per_run = 0
             run_left[alias] = min(remaining[alias], per_run) if per_run > 0 else remaining[alias]
             if remaining[alias] <= 0:
-                log(f"target {alias}: no places left this {half} "
-                    f"(cap {half_cap(t, half)}, already {added_in_half(st, alias, half)})")
+                log(f"target {alias}: no places left this {half} for any account in this run "
+                    f"(cap {half_cap(t, half)}, already {added_in_half(st, alias, half, accounts[0]['name'])})")
                 continue
             ent = cached_entity(entity_cache, t["channel_id"])
             if ent is None:
@@ -1300,7 +1329,7 @@ async def run_live(settings):
 
         acct_rr = {"i": int(cairo_today().replace("-", "")) % len(accounts)}
 
-        def pick_account(uid, t):
+        def pick_account(uid, t, alias=None):
             """The account that should send this invite.
 
             It must hold its own access hash for this person (a hash belongs to
@@ -1314,6 +1343,8 @@ async def run_live(settings):
                 idx = (acct_rr["i"] + k) % n
                 acc = accounts[idx]
                 if not acct_ready(acc):
+                    continue
+                if alias and quota_for(st, settings, idx_by_alias[alias], half, aliases, acc["name"]) <= 0:
                     continue
                 h = hashes.get(acc["name"], {}).get(uid)
                 if not h:
@@ -1368,7 +1399,7 @@ async def run_live(settings):
             ent = ents.get(alias)
             if ent is None:
                 continue
-            pick = pick_account(uid, t)
+            pick = pick_account(uid, t, alias)
             if pick is None:
                 unresolvable += 1
                 continue
