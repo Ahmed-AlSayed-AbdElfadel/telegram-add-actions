@@ -1,0 +1,116 @@
+# Harvest only: grows the pool, invites nobody, sends nothing.
+# Pace is Ahmed's: one member every 0.5 s (about 100 a minute), so a 2,000-member
+# source takes roughly 17 minutes. Progress is saved per account and source, so
+# a run that stops for time carries on from where it stopped next time.
+# Shares the add-run concurrency group, so it never overlaps a slot that adds.
+# A real restriction (PeerFlood, SpamBot warning) still stops everything; a
+# FloodWait only makes it wait the time Telegram asks for.
+name: telegram-harvest
+
+on:
+  schedule:
+    - cron: "0 0 * * *"    # 02:00 Cairo
+    - cron: "0 3 * * *"    # 05:00 Cairo
+  workflow_dispatch:
+    inputs:
+      account:
+        description: "which account harvests"
+        default: "main"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: telegram-add-run
+  cancel-in-progress: false
+
+jobs:
+  harvest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install --disable-pip-version-check -r requirements.txt
+
+      - name: pick the account
+        id: slot
+        env:
+          SLOT_INPUT: ${{ inputs.account }}
+        run: |
+          set -euo pipefail
+          A="${SLOT_INPUT:-main}"
+          case "$A" in
+            main|ahmed2|mohamed2|mohamed3) ;;
+            *) echo "::error::unknown account name"; exit 1 ;;
+          esac
+          echo "harvest account: $A"
+          echo "account=$A" >> "$GITHUB_OUTPUT"
+
+      - name: write the settings from the repository secret
+        env:
+          SETTINGS_JSON: ${{ secrets.SETTINGS_JSON }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$SETTINGS_JSON" > settings.json
+          python3 runner.py --check-settings
+
+      - name: harvest (scan only, nobody is added)
+        id: bot
+        timeout-minutes: 50
+        continue-on-error: true
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSION: ${{ secrets.TG_SESSION }}
+          TG_SESSIONS: ${{ secrets.TG_SESSIONS }}
+          TG_ACCOUNT: ${{ steps.slot.outputs.account }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set +e
+          python runner.py --settings settings.json --harvest --passes 1
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: stop everything on a real restriction
+        if: steps.bot.outputs.rc == '3'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "::warning::restriction during harvest: disabling the add schedule too"
+          gh workflow disable telegram-add.yml || true
+          gh workflow disable telegram-harvest.yml || true
+
+      - name: Save encrypted state back to the repository
+        if: always()
+        run: |
+          set -u
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BRANCH="${GITHUB_REF_NAME:-main}"
+          git add state.enc
+          if git diff --cached --quiet; then
+            echo "state.enc unchanged"
+            exit 0
+          fi
+          git commit -m "state: encrypted update [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${BRANCH}"; then
+              echo "state.enc pushed on attempt ${attempt}"
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            git pull --rebase --autostash origin "${BRANCH}" || true
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not push state.enc"
+          exit 1
