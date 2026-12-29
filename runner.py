@@ -1023,6 +1023,15 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
         _paged = False
     # a real TelegramClient is callable; the offline stub is not
     _paged = _paged and callable(client)
+    # GetParticipantsRequest only accepts a channel. An ordinary group (Chat)
+    # needs the full-chat call, which iter_participants already does, so those
+    # sources take the simple path instead of failing with a TypeError.
+    try:
+        from telethon.tl.types import Channel as _ChannelType
+        if ent is not None and not isinstance(ent, _ChannelType):
+            _paged = False
+    except Exception:
+        pass
     prog = st.setdefault("scan_progress", {}).setdefault(account or "main", {})
     offset = int(prog.get(str(skey), 0) or 0)
     if offset:
@@ -1032,6 +1041,7 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
             async for u in client.iter_participants(ent, limit=max_p):
                 if deadline_passed(deadline):
                     break
+                await asyncio.sleep(0.5)
                 if getattr(u, "id", None) is None or str(u.id) == str(me_id) or str(u.id) in admins:
                     continue
                 row = person_row(u, skey, admin=1 if str(u.id) in admins else 0)
