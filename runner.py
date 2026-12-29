@@ -1005,9 +1005,10 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
             # a GetParticipants flood would be a warning-level stop.
             paged += 1
             if paged % 200 == 0:
-                # deep paging provoked a 17 s GetParticipants flood on 29 Dec:
-                # slow it down rather than test the limit again
-                await asyncio.sleep(2.0)
+                # Ahmed's pace: 200 members every 5 seconds. Deep paging at ten
+                # pages per source provoked a 17 s GetParticipants flood on
+                # 29 Dec, so this is the speed we keep.
+                await asyncio.sleep(5.0)
             if getattr(u, "id", None) is None or str(u.id) == str(me_id) or str(u.id) in admins:
                 continue
             row = person_row(u, skey, admin=1 if str(u.id) in admins else 0)
