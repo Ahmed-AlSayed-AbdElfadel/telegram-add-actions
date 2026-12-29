@@ -68,6 +68,7 @@ jobs:
           SLOT_SCHEDULE: ${{ github.event.schedule }}
           SLOT_INPUT: ${{ inputs.account }}
           SLOT_CATCHUP: ${{ inputs.catch_up }}
+          SKIP_ACCOUNTS: ${{ vars.SKIP_ACCOUNTS }}
         run: |
           set -euo pipefail
           case "$SLOT_SCHEDULE" in
@@ -83,6 +84,22 @@ jobs:
           esac
           echo "slot account: $A"
           echo "account=$A" >> "$GITHUB_OUTPUT"
+          # SKIP_ACCOUNTS is a repository variable shaped 2026-12-30:main,ahmed2
+          # A date that is not today matches nothing, so a skip clears itself.
+          TODAY=$(TZ=Africa/Cairo date +%F)
+          SKIP="${SKIP_ACCOUNTS:-}"
+          echo "skip=0" >> "$GITHUB_OUTPUT"
+          if [ -n "$SKIP" ]; then
+            for entry in $SKIP; do
+              day="${entry%%:*}"
+              names=",${entry#*:},"
+              if [ "$day" = "$TODAY" ] && [ "$names" != "$entry" ]; then
+                case "$names" in
+                  *",$A,"*) echo "::notice::$A does not run today (asked: $day)"; echo "skip=1" >> "$GITHUB_OUTPUT" ;;
+                esac
+              fi
+            done
+          fi
           # the four second-run slots are the account's last chance that day, so
           # they may use whatever is left of its day quota (catch-up)
           case "$SLOT_SCHEDULE" in
@@ -125,8 +142,13 @@ jobs:
           printf '%s' "$SETTINGS_JSON" > settings.json
           python3 runner.py --check-settings
 
+      - name: Skip this slot today
+        if: steps.slot.outputs.skip == '1'
+        run: echo "::notice::this slot is skipped today by Ahmed's instruction"
+
       - name: Run adder (one account, stops at first warning)
         id: bot
+        if: steps.slot.outputs.skip != '1' 
         timeout-minutes: 50
         continue-on-error: true
         env:

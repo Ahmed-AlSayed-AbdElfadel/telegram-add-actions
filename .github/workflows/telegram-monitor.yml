@@ -63,6 +63,7 @@ jobs:
           TG_SESSIONS: ${{ secrets.TG_SESSIONS }}
           MONITOR_CHAT: ${{ secrets.MONITOR_CHAT }}
           MONITOR_ACCOUNT: ${{ inputs.account }}
+          SKIP_ACCOUNTS: ${{ vars.SKIP_ACCOUNTS }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ inputs.mode }}
           RUN_TEXT: ${{ inputs.text }}

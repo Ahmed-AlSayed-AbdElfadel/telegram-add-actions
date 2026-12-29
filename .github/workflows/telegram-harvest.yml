@@ -46,6 +46,7 @@ jobs:
         id: slot
         env:
           SLOT_INPUT: ${{ inputs.account }}
+          SKIP_ACCOUNTS: ${{ vars.SKIP_ACCOUNTS }}
         run: |
           set -euo pipefail
           A="${SLOT_INPUT:-main}"
@@ -53,6 +54,21 @@ jobs:
             main|ahmed2|mohamed2|mohamed3) ;;
             *) echo "::error::unknown account name"; exit 1 ;;
           esac
+          # a skipped account hands the scan to mohamed2: harvest adds nobody, so
+          # the pool keeps growing while Ahmed's own number rests
+          TODAY=$(TZ=Africa/Cairo date +%F)
+          SKIP="${SKIP_ACCOUNTS:-}"
+          if [ -n "$SKIP" ]; then
+            for entry in $SKIP; do
+              day="${entry%%:*}"
+              names=",${entry#*:},"
+              if [ "$day" = "$TODAY" ] && [ "$names" != "$entry" ]; then
+                case "$names" in
+                  *",$A,"*) echo "::notice::$A rests today; the harvest moves to mohamed2"; A=mohamed2 ;;
+                esac
+              fi
+            done
+          fi
           echo "harvest account: $A"
           echo "account=$A" >> "$GITHUB_OUTPUT"
 

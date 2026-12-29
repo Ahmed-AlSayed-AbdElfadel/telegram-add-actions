@@ -183,7 +183,17 @@ async def main():
         when, kind, acct_name = prev
         run = find_run(kind, when)
         head = "⏰ %s %s (%s)" % (when.strftime("%H:%M"), LABEL[kind], acct_name)
-        if not run:
+        skipped = False
+        for entry in (os.environ.get("SKIP_ACCOUNTS") or "").split():
+            day = entry.split(":", 1)[0]
+            names = entry.split(":", 1)[-1].split(",")
+            if day == when.strftime("%Y-%m-%d") and acct_name in names:
+                skipped = True
+        if skipped and not run:
+            run = None
+        if skipped and not run:
+            body = "⏸️ موقوف اليوم بطلب منك"
+        elif not run:
             body = "❌ مجاش"
         else:
             dur = ""
