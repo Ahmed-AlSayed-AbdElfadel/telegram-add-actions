@@ -1,8 +1,10 @@
-# REVIEW FILE ONLY -- do not enable until you approve this exact version.
+# Code only: the settings live in the SETTINGS_JSON repository secret and are
+# written to settings.json at run time, so no group, channel or person is in
+# this repository. state.enc is committed back encrypted.
 # MIN-MINUTES RULE: 2 runs/day only, ONE ubuntu job only, no parallel jobs,
 # immediate exit when the per-run quota is done / first warning / 15-min cap.
 # Expected actual use ~3-5 min/run = ~180-300 min/month (see SCHEDULE.md).
-# Private repository only. Secrets live in GitHub Secrets, never in code:
+# Secrets live in GitHub Secrets, never in code:
 #   TG_API_ID, TG_API_HASH, TG_SESSION, STATE_ENCRYPTION_KEY
 # state.enc is the only data file committed back (encrypted at rest).
 name: telegram-add-run
@@ -70,7 +72,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python runner.py --settings settings.json
 
-      - name: Save encrypted state back to the private repo
+      - name: Save encrypted state back to the repository
         if: always()
         run: |
           set -u
