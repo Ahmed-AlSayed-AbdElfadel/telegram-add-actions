@@ -1,0 +1,72 @@
+# One short message per slot into the monitoring group: did the slot run, what
+# it did, and when the next one is. Two tools only - adds and harvest.
+# It posts through ahmed2's session, never main's: main is the account the add
+# and harvest runs use, and two processes on one session can invalidate the
+# login. Every fire below is chosen to sit outside ahmed2's own slots.
+name: telegram-monitor
+
+on:
+  schedule:
+    # reports land about 35 minutes after an add slot, 60 after a harvest slot
+    - cron: "5 11 * * *"    # 13:05 Cairo - the 12:30 add slot
+    - cron: "5 12 * * *"    # 14:05 Cairo - the 13:30 add slot
+    - cron: "5 13 * * *"    # 15:05 Cairo - the 14:30 add slot
+    - cron: "5 14 * * *"    # 16:05 Cairo - the 15:30 add slot
+    - cron: "35 16 * * *"   # 18:35 Cairo - the 18:00 add slot
+    - cron: "35 17 * * *"   # 19:35 Cairo - the 19:00 add slot
+    - cron: "35 18 * * *"   # 20:35 Cairo - the 20:00 add slot
+    - cron: "35 19 * * *"   # 21:35 Cairo - the 21:00 add slot
+    - cron: "0 1 * * *"     # 03:00 Cairo - the 02:00 harvest
+    - cron: "0 3 * * *"     # 05:00 Cairo - the 04:00 harvest
+    - cron: "0 5 * * *"     # 07:00 Cairo - the 06:00 harvest
+    - cron: "0 7 * * *"     # 09:00 Cairo - the 08:00 harvest
+    - cron: "0 9 * * *"     # 11:00 Cairo - the 10:00 harvest
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "tick = report the last slot, create = make the group, say = post a test line"
+        default: "tick"
+      text:
+        description: "the line for say"
+        default: "اختبار"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: telegram-monitor
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Post the slot report
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSIONS: ${{ secrets.TG_SESSIONS }}
+          MONITOR_CHAT: ${{ secrets.MONITOR_CHAT }}
+          MONITOR_ACCOUNT: ahmed2
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_MODE: ${{ inputs.mode }}
+          RUN_TEXT: ${{ inputs.text }}
+        run: |
+          set -u
+          case "${RUN_MODE:-tick}" in
+            create) python monitor.py --create ;;
+            say)    python monitor.py --say "${RUN_TEXT:-اختبار}" ;;
+            tick)   python monitor.py --tick ;;
+            *) echo "::error::unknown mode"; exit 1 ;;
+          esac
