@@ -1086,7 +1086,10 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
                 break
     except Exception as e:
         check_read_error(e, f"source {alias} participants read")
-        log(f"source {alias} participants read failed: {type(e).__name__}")
+        import traceback as _tb
+        _where = (_tb.format_exc().strip().splitlines() or [""])[-1]
+        log(f"source {alias} participants read failed: {type(e).__name__}: {e} "
+            f"| at {_where}")
     if seen_counts:
         log(f"source {alias}: last seen active {seen_counts.get('active', 0)}, "
             f"stale {seen_counts.get('stale', 0)}, hidden {seen_counts.get('hidden', 0)} "
