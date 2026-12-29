@@ -26,6 +26,12 @@ on:
       account:
         description: "main, ahmed2, mohamed2, mohamed3, or all"
         default: "main"
+      mode:
+        description: "run = add people, harvest = only grow the pool"
+        default: "run"
+      passes:
+        description: "harvest passes (1-20)"
+        default: "8"
 
 permissions:
   contents: write
@@ -70,6 +76,27 @@ jobs:
           echo "slot account: $A"
           echo "account=$A" >> "$GITHUB_OUTPUT"
 
+      - name: check the mode
+        id: mode
+        env:
+          SLOT_MODE: ${{ inputs.mode }}
+          SLOT_PASSES: ${{ inputs.passes }}
+        run: |
+          set -euo pipefail
+          M="${SLOT_MODE:-run}"
+          case "$M" in
+            run|harvest) ;;
+            *) echo "::error::unknown mode"; exit 1 ;;
+          esac
+          P="${SLOT_PASSES:-8}"
+          case "$P" in
+            ''|*[!0-9]*) echo "::error::passes must be a number"; exit 1 ;;
+          esac
+          if [ "$P" -lt 1 ] || [ "$P" -gt 20 ]; then echo "::error::passes out of range"; exit 1; fi
+          echo "mode=$M passes=$P"
+          echo "mode=$M" >> "$GITHUB_OUTPUT"
+          echo "passes=$P" >> "$GITHUB_OUTPUT"
+
       - name: write the settings from the repository secret
         env:
           SETTINGS_JSON: ${{ secrets.SETTINGS_JSON }}
@@ -92,11 +119,17 @@ jobs:
           TG_SESSION: ${{ secrets.TG_SESSION }}
           TG_SESSIONS: ${{ secrets.TG_SESSIONS }}
           TG_ACCOUNT: ${{ steps.slot.outputs.account }}
+          RUN_MODE: ${{ steps.mode.outputs.mode }}
+          RUN_PASSES: ${{ steps.mode.outputs.passes }}
           STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set +e
-          python runner.py --settings settings.json
+          if [ "${RUN_MODE:-run}" = "harvest" ]; then
+            python runner.py --settings settings.json --harvest --passes "${RUN_PASSES:-8}"
+          else
+            python runner.py --settings settings.json
+          fi
           rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0

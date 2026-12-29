@@ -1728,11 +1728,87 @@ def check_settings(settings):
     return 0
 
 
+# ---------------------------------------------------------------- harvest
+async def run_harvest(settings, passes=8):
+    """Deep harvest only: read every source as far as it goes, pass after pass,
+    until a pass adds nobody new or the time budget runs out. No invites, no
+    targets, no messages - only the pool in the encrypted state grows."""
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+
+    api_id = os.environ.get("TG_API_ID", "").strip()
+    api_hash = os.environ.get("TG_API_HASH", "").strip()
+    specs = load_accounts()
+    if not api_id.isdigit() or not api_hash or not specs:
+        log("stop: TG_API_ID / TG_API_HASH / account missing in env secrets")
+        return 2
+    st = load_state()
+    deadline = make_deadline(settings)
+    sources = all_sources(settings)
+    acc = specs[0]
+    client = TelegramClient(StringSession(acc["session"]), int(api_id), api_hash,
+                            flood_sleep_threshold=0)
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            log("stop: session is not authorized")
+            return 2
+        me = await client.get_me()
+        cache = await build_entity_cache(client, deadline)
+        log(f"harvest: account {acc['name']} ({me.id}), {len(sources)} source(s), "
+            f"depth {int((settings.get('scan') or {}).get('max_participants', 300))} per source")
+        for p in range(1, passes + 1):
+            before_w = usable_women(st, settings)
+            before_all = len(st.get("candidates") or {})
+            read = 0
+            for i, src in enumerate(sources):
+                ref = src.get("id") if isinstance(src, dict) else src
+                if ref is None or str(ref).strip() == "":
+                    continue
+                if deadline_passed(deadline):
+                    log("stop: time budget reached")
+                    break
+                try:
+                    read += await harvest_source(client, ref, f"s{i+1}", st, settings,
+                                                 getattr(me, "id", None), deadline,
+                                                 entity_cache=cache, account=acc["name"])
+                except RunStopped:
+                    raise
+                except Exception as e:
+                    log(f"source s{i+1}: harvest error {type(e).__name__}")
+                save_state(st)
+            save_state(st)
+            after_w = usable_women(st, settings)
+            after_all = len(st.get("candidates") or {})
+            log(f"harvest pass {p}: read {read}, pool {after_all} people "
+                f"({after_all - before_all:+d}), {after_w} usable women ({after_w - before_w:+d})")
+            if after_all == before_all:
+                log(f"harvest plateau after pass {p}: nothing new in the sources")
+                break
+            if deadline_passed(deadline):
+                break
+    except RunStopped as e:
+        log(str(e))
+        save_state(st)
+        return 3
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+    save_state(st)
+    log(f"harvest done: {len(st.get('candidates') or {})} people, "
+        f"{usable_women(st, settings)} usable women")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="telegram-add Actions runner (review build)")
     ap.add_argument("--settings", default="settings.json")
     ap.add_argument("--selftest", action="store_true", help="offline crypto/state-logic test, no Telegram")
     ap.add_argument("--check-settings", action="store_true", help="validate settings only, no Telegram")
+    ap.add_argument("--harvest", action="store_true", help="scan the sources only: grow the pool, invite nobody")
+    ap.add_argument("--passes", type=int, default=8, help="how many harvest passes to try (default 8)")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
@@ -1749,6 +1825,8 @@ def main():
         for e in errs:
             print(f"SETTINGS ERROR: {e}")
         return 1
+    if args.harvest:
+        return asyncio.run(run_harvest(settings, args.passes))
     return asyncio.run(run_live(settings))
 
 
