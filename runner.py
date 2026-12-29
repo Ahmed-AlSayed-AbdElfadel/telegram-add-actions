@@ -1116,7 +1116,12 @@ def daily_plan(settings, day=None):
 
 
 def apply_daily_plan(settings):
-    """Put today's plan into the settings so every quota uses it."""
+    """Put today's plan into the settings so every quota uses it.
+
+    Only when run.variable_daily_plan is on: a fixed split stays exactly as
+    written, which is what the tests and any hand-set configuration expect."""
+    if not ((settings.get("run") or {}).get("variable_daily_plan")):
+        return None
     plan = daily_plan(settings)
     for t in settings.get("targets") or []:
         key = t.get("key")
@@ -1145,9 +1150,10 @@ async def run_live(settings):
         return 2
 
     plan = apply_daily_plan(settings)
-    log(f"plan for {cairo_today()}: per account per day t1 {plan['t1']}, t2 {plan['t2']}, "
-        f"t3 {plan['t3']} (per run {plan['t1'] // 2}/{plan['t2'] // 2}/{plan['t3'] // 2}); "
-        f"day total {4 * sum(plan.values())} across four accounts")
+    if plan:
+        log(f"plan for {cairo_today()}: per account per day t1 {plan['t1']}, t2 {plan['t2']}, "
+            f"t3 {plan['t3']} (per run {plan['t1'] // 2}/{plan['t2'] // 2}/{plan['t3'] // 2}); "
+            f"day total {4 * sum(plan.values())} across four accounts")
     st = load_state()  # raises before any Telegram connection if key is bad
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         log("warning: GEMINI_API_KEY is not set; names outside the dictionary "
