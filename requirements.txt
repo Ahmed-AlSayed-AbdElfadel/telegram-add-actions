@@ -1,0 +1,3 @@
+telethon>=1.40,<2
+cryptography>=42,<52
+google-generativeai>=0.7

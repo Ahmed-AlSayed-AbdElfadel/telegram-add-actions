@@ -1,0 +1,19 @@
+{
+  "sources": [
+    {"id": "@SOURCE_USERNAME_OR_ID", "title": "مصدر 1 (امسحها وحط جروب المصدر)"}
+  ],
+  "targets": [
+    {
+      "key": "t1",
+      "title": "الجروب المستلم 1",
+      "channel_id": "@TARGET_USERNAME_OR_ID",
+      "per_run_count": 30,
+      "interval_min_sec": 40,
+      "interval_max_sec": 70,
+      "sources": []
+    }
+  ],
+  "our_groups": [],
+  "run": {"max_minutes": 15, "stop_on_warning": true},
+  "scan": {"max_participants": 300, "scan_messages": 200, "scan_recent_messages": true, "target_scan_limit": 5000}
+}

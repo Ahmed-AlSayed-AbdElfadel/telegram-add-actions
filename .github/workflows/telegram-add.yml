@@ -1,0 +1,97 @@
+# REVIEW FILE ONLY -- do not enable until you approve this exact version.
+# MIN-MINUTES RULE: 2 runs/day only, ONE ubuntu job only, no parallel jobs,
+# immediate exit when the per-run quota is done / first warning / 15-min cap.
+# Expected actual use ~3-5 min/run = ~180-300 min/month (see SCHEDULE.md).
+# Private repository only. Secrets live in GitHub Secrets, never in code:
+#   TG_API_ID, TG_API_HASH, TG_SESSION, STATE_ENCRYPTION_KEY
+# state.enc is the only data file committed back (encrypted at rest).
+name: telegram-add-run
+
+on:
+  schedule:
+    # 7-day random table, 2 runs/day. Times below are UTC (Cairo = UTC+2).
+    # See SCHEDULE.md for the Cairo times each row means.
+    - cron: "26 7 * * 1"
+    - cron: "7 19 * * 1"
+    - cron: "7 8 * * 2"
+    - cron: "27 19 * * 2"
+    - cron: "31 8 * * 3"
+    - cron: "13 19 * * 3"
+    - cron: "11 5 * * 4"
+    - cron: "28 14 * * 4"
+    - cron: "57 5 * * 5"
+    - cron: "44 16 * * 5"
+    - cron: "3 5 * * 6"
+    - cron: "28 12 * * 6"
+    - cron: "47 6 * * 0"
+    - cron: "6 17 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: telegram-add-run
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install --disable-pip-version-check -r requirements.txt
+
+      - name: write the settings from the repository secret
+        env:
+          SETTINGS_JSON: ${{ secrets.SETTINGS_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SETTINGS_JSON:-}" ]; then
+            echo "::error::SETTINGS_JSON is not set in the repository secrets"
+            exit 1
+          fi
+          printf '%s' "$SETTINGS_JSON" > settings.json
+          python3 runner.py --check-settings
+
+      - name: Run adder (max 15 minutes, stops at first warning)
+        timeout-minutes: 40
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSION: ${{ secrets.TG_SESSION }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python runner.py --settings settings.json
+
+      - name: Save encrypted state back to the private repo
+        if: always()
+        run: |
+          set -u
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BRANCH="${GITHUB_REF_NAME:-main}"
+          git add state.enc
+          if git diff --cached --quiet; then
+            echo "state.enc unchanged"
+            exit 0
+          fi
+          git commit -m "state: encrypted update [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${BRANCH}"; then
+              echo "state.enc pushed on attempt ${attempt}"
+              exit 0
+            fi
+            echo "push attempt ${attempt} failed; rebasing on origin/${BRANCH} and retrying"
+            git rebase --abort 2>/dev/null || true
+            git pull --rebase --autostash origin "${BRANCH}" || true
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not push state.enc to ${BRANCH} after 3 attempts; this run's state was not saved"
+          exit 1

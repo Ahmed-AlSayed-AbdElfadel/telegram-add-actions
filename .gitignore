@@ -1,0 +1,14 @@
+settings.json
+state.enc
+state.enc.tmp
+.selftest-state.enc
+__pycache__/
+*.pyc
+.env
+session*.txt
+config.json
+data.sqlite3
+settings.named-preview.json
+*.session
+*.session-journal
+*.zip
