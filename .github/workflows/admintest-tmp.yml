@@ -1,0 +1,57 @@
+name: admintest-tmp
+on:
+  workflow_dispatch:
+concurrency:
+  group: tgadd-link
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_SESSION: ${{ secrets.TG_SESSION }}
+    steps:
+      - run: |
+          python3 -m pip install -q "telethon>=1.34,<2"
+          python3 -u - <<'PY'
+          import asyncio, os
+          from telethon import TelegramClient
+          from telethon.sessions import StringSession
+          from telethon.tl.types import ChatAdminRights
+          from telethon.tl.functions.channels import EditAdminRequest, GetParticipantsRequest
+          from telethon.tl.types import ChannelParticipantsAdmins
+          API_ID=int(os.environ["TG_API_ID"]); API_HASH=os.environ["TG_API_HASH"]
+          CH="@SoftHome_Eg"; A3=7728663152; A2=8672934341
+          RIGHTS=ChatAdminRights(invite_users=True, post_messages=True)
+          async def main():
+              c=TelegramClient(StringSession(os.environ["TG_SESSION"]), API_ID, API_HASH, flood_sleep_threshold=120)
+              await c.connect()
+              ent=await c.get_entity(CH)
+              a3=await c.get_entity(A3); a2=await c.get_entity(A2)
+              try:
+                  await c(EditAdminRequest(ent, a3, ChatAdminRights(), rank=""))
+                  print("STEP1 demoted 7728663152 to an ordinary member", flush=True)
+              except Exception as e:
+                  print("STEP1 demote failed:", type(e).__name__, str(e)[:120], flush=True)
+              try:
+                  await c(EditAdminRequest(ent, a2, RIGHTS, rank="adder", is_anonymous=True))
+                  print("STEP2 anonymous admin accepted", flush=True)
+              except Exception as e:
+                  print("STEP2 anonymous admin refused:", type(e).__name__, str(e)[:120], flush=True)
+              print("STEP3 holding 70 s while the member-level invite is tested", flush=True)
+              await asyncio.sleep(70)
+              try:
+                  await c(EditAdminRequest(ent, a3, RIGHTS, rank="adder"))
+                  print("STEP4 restored 7728663152 as admin with invite-users", flush=True)
+              except Exception as e:
+                  print("STEP4 restore failed:", type(e).__name__, str(e)[:120], flush=True)
+              await asyncio.sleep(2)
+              res=await c(GetParticipantsRequest(channel=ent, filter=ChannelParticipantsAdmins(), offset=0, limit=50, hash=0))
+              print("admins now:", sorted(u.id for u in res.users), flush=True)
+              await c.disconnect()
+          asyncio.run(main())
+          PY
