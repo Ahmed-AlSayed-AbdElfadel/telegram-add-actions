@@ -732,8 +732,11 @@ def upsert_candidate(st, row):
         cand["seen"] = row["seen"]
         cand["seen_why"] = row.get("seen_why")
         cand["seen_at"] = row.get("seen_at")
-    if row["source"] not in cand["sources"]:
-        cand["sources"].append(row["source"])
+    # A candidate stored by an older version may have no source list at all;
+    # setdefault is what keeps the whole source read from dying on that KeyError.
+    srcs = cand.setdefault("sources", [])
+    if row["source"] not in srcs:
+        srcs.append(row["source"])
     cand["msgs"] = max(int(cand.get("msgs", 0)), int(row.get("msgs", 0)))
     if cand.get("status") in (None,):
         cand["status"] = "pending"
