@@ -267,13 +267,20 @@ def run_case(name, client, seed=None, gemini=None, settings=None, deadline=None,
             return _clients[i]
 
         telethon.TelegramClient = _factory
+        # the main account always comes from TG_SESSION; the rest go in TG_SESSIONS
+        os.environ["TG_SESSION"] = "sess1"
         os.environ["TG_SESSIONS"] = json.dumps(
-            [{"name": f"a{i+1}", "session": f"sess{i+1}"} for i in range(len(_clients))])
+            [{"name": f"a{i+2}", "session": f"sess{i+2}"} for i in range(len(_clients) - 1)])
     else:
         telethon.TelegramClient = lambda *a, **k: client
         os.environ.pop("TG_SESSIONS", None)
     orig_deadline = runner.make_deadline
     orig_random = runner.random
+    # the tests describe a 10:00 Cairo run; without this they flip to "evening"
+    # whenever the suite is run after the split hour, which is a clock, not a bug
+    orig_day_half = runner.day_half
+    fixed = __import__("datetime").datetime.now(runner.CAIRO).replace(hour=10, minute=0, second=0, microsecond=0)
+    runner.day_half = lambda settings, now=None: orig_day_half(settings, fixed)
     if deadline is not None:
         runner.make_deadline = deadline
     if choice is not None:
@@ -285,6 +292,7 @@ def run_case(name, client, seed=None, gemini=None, settings=None, deadline=None,
     finally:
         runner.make_deadline = orig_deadline
         runner.random = orig_random
+        runner.day_half = orig_day_half
     out = buf.getvalue()
     st = runner.load_state(os.path.join(os.getcwd(), "state.enc"))
     print(f"\n===== {name}: exit={rc}")
@@ -919,9 +927,9 @@ check(rc == 0, "two accounts: run exits 0")
 invited = [u for _, us in a.invites for u in us] + [u for _, us in b.invites for u in us]
 check(len(invited) == len(set(invited)), "no person was invited twice across the two accounts")
 check(bool(a.invites) and bool(b.invites), f"both accounts added somebody: {len(a.invites)} and {len(b.invites)}")
-check(all(st["entered"][str(u)].get("account") in ("a1", "a2") for u in invited),
+check(all(st["entered"][str(u)].get("account") in ("main", "a2") for u in invited),
       "each add records which account made it")
-check("accounts in this run: 2 (a1, a2)" in out, "the run logs both accounts")
+check("accounts in this run: 2 (main, a2)" in out, "the run logs both accounts")
 
 # ---- AS: each account has its own daily cap ------------------------------
 def one_each():

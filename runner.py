@@ -1019,11 +1019,17 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
 def load_accounts():
     """The Telegram accounts this run may use.
 
-    TG_SESSIONS holds a JSON list of {"name": ..., "session": ...} objects, or
-    plain session strings; TG_SESSION is the single-account fallback. The
-    session strings are secrets and are never logged."""
+    TG_SESSION is the main account and is always used when it is set. TG_SESSIONS
+    holds extra accounts: a JSON list of {"name": ..., "session": ...} objects or
+    plain session strings, appended after the main one (a session that is already
+    in the list is never added twice). With TG_SESSIONS unset this is exactly the
+    single-account behaviour. The session strings are secrets and are never
+    logged."""
     raw = (os.environ.get("TG_SESSIONS") or "").strip()
     out = []
+    one = (os.environ.get("TG_SESSION") or "").strip()
+    if one:
+        out.append({"name": "main", "session": one})
     if raw:
         try:
             data = json.loads(raw)
@@ -1040,12 +1046,8 @@ def load_accounts():
                 name = str(item.get("name") or f"acct{i+1}")
             else:
                 continue
-            if sess:
+            if sess and all(sess != a["session"] for a in out):
                 out.append({"name": name, "session": sess})
-    if not out:
-        one = (os.environ.get("TG_SESSION") or "").strip()
-        if one:
-            out.append({"name": "main", "session": one})
     return out
 
 
