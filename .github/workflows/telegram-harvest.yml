@@ -10,7 +10,10 @@ name: telegram-harvest
 on:
   schedule:
     - cron: "0 0 * * *"    # 02:00 Cairo
-    - cron: "0 3 * * *"    # 05:00 Cairo
+    - cron: "0 2 * * *"    # 04:00 Cairo
+    - cron: "0 4 * * *"    # 06:00 Cairo
+    - cron: "0 6 * * *"    # 08:00 Cairo
+    - cron: "0 8 * * *"    # 10:00 Cairo
   workflow_dispatch:
     inputs:
       account:

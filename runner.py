@@ -721,7 +721,10 @@ def person_row(u, source_alias, msgs=0, admin=0):
 
 def upsert_candidate(st, row):
     uid = row["id"]
+    fresh = uid not in st["candidates"]
     cand = st["candidates"].setdefault(uid, {"sources": [], "msgs": 0, "status": "pending"})
+    if fresh:
+        cand["first_at"] = now_iso()
     cand["access_hash"] = row["access_hash"]
     if row.get("name"):
         cand["name"] = row["name"]
@@ -845,6 +848,17 @@ def eligible_candidates(st, settings):
         out.append((uid, cand))
     out.sort(key=lambda kv: (-int(kv[1].get("msgs", 0)), int(kv[0])))
     return out
+
+
+def new_women_today(st, settings):
+    """Women whose first appearance in the pool was today (Cairo)."""
+    day = cairo_today()
+    n = 0
+    for uid, cand in st.get("candidates", {}).items():
+        fa = str(cand.get("first_at") or "")[:10]
+        if fa == day and gender_cached(st, uid, cand) == "female":
+            n += 1
+    return n
 
 
 def usable_women(st, settings):
@@ -1881,6 +1895,7 @@ async def run_harvest(settings, passes=8):
             after_all = len(st.get("candidates") or {})
             log(f"harvest pass {p}: read {read}, pool {after_all} people "
                 f"({after_all - before_all:+d}), {after_w} usable women ({after_w - before_w:+d})")
+            log(f"harvest today: {new_women_today(st, settings)} new usable women added today")
             if after_all == before_all:
                 log(f"harvest plateau after pass {p}: nothing new in the sources")
                 break
