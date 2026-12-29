@@ -36,6 +36,9 @@ on:
       passes:
         description: "harvest passes (1-20)"
         default: "8"
+      catch_up:
+        description: "1 = let each channel use its whole remaining day quota in this run"
+        default: "0"
 
 permissions:
   contents: write
@@ -64,6 +67,7 @@ jobs:
         env:
           SLOT_SCHEDULE: ${{ github.event.schedule }}
           SLOT_INPUT: ${{ inputs.account }}
+          SLOT_CATCHUP: ${{ inputs.catch_up }}
         run: |
           set -euo pipefail
           case "$SLOT_SCHEDULE" in
@@ -83,8 +87,9 @@ jobs:
           # they may use whatever is left of its day quota (catch-up)
           case "$SLOT_SCHEDULE" in
             "0 16 * * *"|"0 17 * * *"|"0 18 * * *"|"0 19 * * *") C=1 ;;
-            *) C=0 ;;
+            *) C="${SLOT_CATCHUP:-0}" ;;
           esac
+          case "$C" in 1|0) ;; *) echo "::error::catch_up must be 0 or 1"; exit 1 ;; esac
           echo "catch_up=$C" >> "$GITHUB_OUTPUT"
 
       - name: check the mode
