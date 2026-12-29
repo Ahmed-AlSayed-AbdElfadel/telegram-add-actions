@@ -996,31 +996,78 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
         check_read_error(e, f"source {alias} admins read")
     found = 0
     seen_counts = {}
-    paged = 0
+    # Paged and resumable: 200 members per page, and the page position is saved
+    # per account and source, so a run that stops for time carries on next time
+    # instead of re-reading the source from the top. The pace is Ahmed's: about
+    # 100 members a minute, so a 2,000-member source takes roughly 20 minutes.
     try:
-        async for u in client.iter_participants(ent, limit=max_p):
+        from telethon.tl.functions.channels import GetParticipantsRequest
+        from telethon.tl.types import ChannelParticipantsSearch
+        _paged = True
+    except Exception:
+        GetParticipantsRequest = ChannelParticipantsSearch = None
+        _paged = False
+    prog = st.setdefault("scan_progress", {}).setdefault(account or "main", {})
+    offset = int(prog.get(str(skey), 0) or 0)
+    if offset:
+        log(f"source {alias}: resuming at member {offset}")
+    try:
+        if not _paged:
+            async for u in client.iter_participants(ent, limit=max_p):
+                if deadline_passed(deadline):
+                    break
+                if getattr(u, "id", None) is None or str(u.id) == str(me_id) or str(u.id) in admins:
+                    continue
+                row = person_row(u, skey, admin=1 if str(u.id) in admins else 0)
+                if row:
+                    if account:
+                        st.setdefault("hashes", {}).setdefault(account, {})[str(u.id)] = u.access_hash
+                    upsert_candidate(st, row)
+                    found += 1
+                    _k = row.get("seen", "hidden")
+                    seen_counts[_k] = seen_counts.get(_k, 0) + 1
+            offset = max_p
+        while _paged and offset < max_p:
             if deadline_passed(deadline):
+                log(f"source {alias}: time budget reached at member {offset}; progress saved")
                 break
-            # Deep paging reads many pages per source, so breathe between them:
-            # a GetParticipants flood would be a warning-level stop.
-            paged += 1
-            if paged % 200 == 0:
-                # Ahmed's pace: 200 members every 5 seconds. Deep paging at ten
-                # pages per source provoked a 17 s GetParticipants flood on
-                # 29 Dec, so this is the speed we keep.
-                await asyncio.sleep(5.0)
-            if getattr(u, "id", None) is None or str(u.id) == str(me_id) or str(u.id) in admins:
-                continue
-            row = person_row(u, skey, admin=1 if str(u.id) in admins else 0)
-            if row:
-                if account:
-                    # An access hash only works for the account that fetched it,
-                    # so every account keeps its own map.
-                    st.setdefault("hashes", {}).setdefault(account, {})[str(u.id)] = u.access_hash
-                upsert_candidate(st, row)
-                found += 1
-                _k = row.get("seen", "hidden")
-                seen_counts[_k] = seen_counts.get(_k, 0) + 1
+            res = await client(GetParticipantsRequest(
+                channel=ent, filter=ChannelParticipantsSearch(''), offset=offset,
+                limit=200, hash=0))
+            users = list(getattr(res, "users", []) or [])
+            if not users:
+                prog[str(skey)] = 0        # the end of this source: next pass starts over
+                break
+            for _i, u in enumerate(users):
+                # a steady one member every 0.5 s, not a burst then a pause
+                if deadline_passed(deadline):
+                    prog[str(skey)] = offset + _i
+                    save_state(st)
+                    log(f"source {alias}: time budget reached at member {offset + _i}; progress saved")
+                    return found
+                await asyncio.sleep(0.5)
+                if getattr(u, "id", None) is None or str(u.id) == str(me_id) or str(u.id) in admins:
+                    continue
+                row = person_row(u, skey, admin=1 if str(u.id) in admins else 0)
+                if row:
+                    if account:
+                        # An access hash only works for the account that fetched
+                        # it, so every account keeps its own map.
+                        st.setdefault("hashes", {}).setdefault(account, {})[str(u.id)] = u.access_hash
+                    upsert_candidate(st, row)
+                    found += 1
+                    _k = row.get("seen", "hidden")
+                    seen_counts[_k] = seen_counts.get(_k, 0) + 1
+            offset += len(users)
+            prog[str(skey)] = offset
+            save_state(st)
+            total = int(getattr(res, "count", 0) or 0)
+            if offset >= max_p or (total and offset >= total):
+                prog[str(skey)] = 0
+                break
+            if deadline_passed(deadline):
+                log(f"source {alias}: time budget reached at member {offset}; progress saved")
+                break
     except Exception as e:
         check_read_error(e, f"source {alias} participants read")
         log(f"source {alias} participants read failed: {type(e).__name__}")
