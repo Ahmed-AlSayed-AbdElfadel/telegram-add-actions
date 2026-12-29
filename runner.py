@@ -996,10 +996,16 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
         check_read_error(e, f"source {alias} admins read")
     found = 0
     seen_counts = {}
+    paged = 0
     try:
         async for u in client.iter_participants(ent, limit=max_p):
             if deadline_passed(deadline):
                 break
+            # Deep paging reads many pages per source, so breathe between them:
+            # a GetParticipants flood would be a warning-level stop.
+            paged += 1
+            if paged % 200 == 0:
+                await asyncio.sleep(0.8)
             if getattr(u, "id", None) is None or str(u.id) == str(me_id) or str(u.id) in admins:
                 continue
             row = person_row(u, skey, admin=1 if str(u.id) in admins else 0)
