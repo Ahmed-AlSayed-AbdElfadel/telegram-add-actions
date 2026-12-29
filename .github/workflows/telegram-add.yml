@@ -84,22 +84,28 @@ jobs:
           esac
           echo "slot account: $A"
           echo "account=$A" >> "$GITHUB_OUTPUT"
-          # SKIP_ACCOUNTS is a repository variable shaped 2026-12-30:main,ahmed2
-          # A date that is not today matches nothing, so a skip clears itself.
-          TODAY=$(TZ=Africa/Cairo date +%F)
-          SKIP="${SKIP_ACCOUNTS:-}"
-          echo "skip=0" >> "$GITHUB_OUTPUT"
-          if [ -n "$SKIP" ]; then
-            for entry in $SKIP; do
-              day="${entry%%:*}"
-              names=",${entry#*:},"
-              if [ "$day" = "$TODAY" ] && [ "$names" != "$entry" ]; then
-                case "$names" in
-                  *",$A,"*) echo "::notice::$A does not run today (asked: $day)"; echo "skip=1" >> "$GITHUB_OUTPUT" ;;
-                esac
-              fi
-            done
-          fi
+          DEC=$(python3 - "$A" "${SKIP_ACCOUNTS:-}" <<'PY'
+          import datetime, sys, zoneinfo
+          acct, raw = sys.argv[1], sys.argv[2]
+          now = datetime.datetime.now(zoneinfo.ZoneInfo("Africa/Cairo"))
+          today, hhmm = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
+          skip = "0"
+          for entry in raw.split():
+              parts = entry.split(":")
+              if not parts or parts[0] != today:
+                  continue
+              rest = parts[1:]
+              resume = None
+              if len(rest) >= 3 and rest[-2].isdigit() and rest[-1].isdigit():
+                  resume, rest = rest[-2] + ":" + rest[-1], rest[:-2]
+              if acct in ",".join(rest).split(",") and (resume is None or hhmm < resume):
+                  skip = "1"
+                  print("::notice::%s rests today%s" % (acct, "" if resume is None else " until " + resume))
+                  break
+          print(skip)
+          PY
+          )
+          echo "skip=$DEC" >> "$GITHUB_OUTPUT"
           # the four second-run slots are the account's last chance that day, so
           # they may use whatever is left of its day quota (catch-up)
           case "$SLOT_SCHEDULE" in
