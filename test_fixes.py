@@ -873,15 +873,6 @@ check(("admins", 1001) not in c.read_calls and ("admins", 1002) not in c.read_ca
 check("no source group scanned this run" in out, "the decision is logged")
 check(len(st["entered"]) >= 2, "people came out of the stored pool")
 
-# ---- AP: a channel with nobody of its own left scans only its own sources -
-c = FakeClient(ents, members)
-rc, out, st, c = run_case("AP starved channel scans itself",
-                          c, seed=lambda s: seed_pool(s, 70, sources=("-1002",)))
-check(rc == 0, "run exits 0")
-check(("admins", 1001) in c.read_calls, "t1's own source was scanned because t1 had nobody")
-check(("admins", 1002) not in c.read_calls, "t2's source was not scanned: t2 still had a pool")
-check("t1" in out and "has nobody of its own left" in out, "the reason is logged")
-
 # ---- AQ: below the low water mark the run scans everything again ---------
 def low_settings():
     s = make_settings()

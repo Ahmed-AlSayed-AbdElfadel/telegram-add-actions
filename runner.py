@@ -52,13 +52,11 @@ Run limits:
   - One person, one group, ever. The pool is shared but selection is not:
     anybody already added to any of the channels is out of the pool for good.
   - One pool of usable women (women by name, not stale, not a source admin,
-    not one of his contacts) lives in the encrypted state and is drawn on
-    across runs, so a run does not re-scan the same groups every day. A scan
-    is the exception: it happens only when the pool has fewer than
-    run.pool_low_water usable women left (default 60), or when an enabled
-    channel that still has places cannot find a single candidate of its own in
-    the stored pool. A scan stops at run.pool_target usable women or
-    run.scan_limit people scanned.
+    not one of his contacts) lives in the encrypted state and is shared by
+    every channel, so a run draws on it instead of re-scanning the same groups
+    every day. A scan is the exception: it happens only when the pool has
+    fewer than run.pool_low_water usable women left (default 60). A scan stops
+    at run.pool_target usable women or run.scan_limit people scanned.
   - Each person is added to one of the enabled channels picked at random, not
     one source per channel.
   - A target can be switched off with "enabled": false. Its sources still
@@ -827,26 +825,6 @@ def usable_women(st, settings):
                if gender_cached(st, uid, cand) == "female")
 
 
-def pool_for_target(st, settings, idx):
-    """How many eligible people the stored pool already holds for one channel.
-
-    A candidate only counts for a channel whose own sources harvested it, the
-    same rule the invite phase uses, so a channel that has nobody left of its
-    own is visible here and can trigger a scan of its own sources."""
-    keys = set()
-    for ref in resolve_sources(settings, idx):
-        k = source_key(ref)
-        if k:
-            keys.add(k)
-    if not keys:
-        return 0
-    n = 0
-    for uid, cand in eligible_candidates(st, settings):
-        if candidate_sources(cand) & keys:
-            n += 1
-    return n
-
-
 async def refresh_known(client, st):
     from telethon.tl.types import User
 
@@ -1066,45 +1044,23 @@ async def run_live(settings):
         added_run = 0
         invite_attempts = 0
         queued = set()
-        # ---- phase 1: one pool, drawn from the state; scan only if needed ---
+        # ---- phase 1: one pool, drawn from the state; scan only if low ------
         # The pool is not rebuilt every run. A run takes people out of the pool
         # stored in the encrypted state and scans the source groups only when
-        # the pool is low (run.pool_low_water usable women left) or when a
-        # channel that still has places has nobody of its own left to take.
+        # the pool has fewer than run.pool_low_water usable women left.
         sources = all_sources(settings)
         scan_limit = int((settings.get("run") or {}).get("scan_limit", 200000))
         pool_target = int((settings.get("run") or {}).get("pool_target", 500))
         low_water = int((settings.get("run") or {}).get("pool_low_water", 60))
         usable_stored = usable_women(st, settings)
-        scan_refs = []
-        starved = []
-        half_now = day_half(settings)
-        for i, t in enumerate(settings["targets"]):
-            if not target_enabled(t):
-                continue
-            alias = aliases[i]
-            left = quota_for(st, settings, i, half_now, aliases)
-            try:
-                per_run = int(t.get("per_run_count") or 0)
-            except Exception:
-                per_run = 0
-            if per_run > 0:
-                left = min(left, per_run)
-            if left <= 0:
-                continue
-            if pool_for_target(st, settings, i) == 0:
-                starved.append(alias)
+        # The pool is shared by every channel, so the only reason to scan is a
+        # pool that has run low. Nothing else triggers a scan.
         if usable_stored < low_water:
+            scan_refs = list(sources)
             log(f"pool: {usable_stored} usable women stored, below low water "
                 f"{low_water}; scanning the sources")
-            scan_refs = list(sources)
-        elif starved:
-            log(f"pool: {usable_stored} usable women stored, but {', '.join(starved)} "
-                f"has nobody of its own left; scanning its sources")
-            for i, t in enumerate(settings["targets"]):
-                if target_enabled(t) and aliases[i] in starved:
-                    scan_refs.extend(resolve_sources(settings, i))
         else:
+            scan_refs = []
             log(f"pool: {usable_stored} usable women stored (low water {low_water}); "
                 f"no source group scanned this run")
         _seen = set()
