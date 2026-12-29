@@ -1285,7 +1285,8 @@ async def run_live(settings):
         # The pool is shared by every channel, so the only reason to scan is a
         # pool that has run low. Nothing else triggers a scan.
         missing_hashes = [a["name"] for a in accounts if not st.get("hashes", {}).get(a["name"])]
-        if usable_stored < low_water or missing_hashes:
+        add_scan = bool((settings.get("run") or {}).get("add_runs_scan", True))
+        if (usable_stored < low_water and add_scan) or missing_hashes:
             scan_refs = list(sources)
             if missing_hashes:
                 log(f"pool: {usable_stored} usable women stored, but "
@@ -1295,8 +1296,13 @@ async def run_live(settings):
                     f"{low_water}; scanning the sources")
         else:
             scan_refs = []
-            log(f"pool: {usable_stored} usable women stored (low water {low_water}); "
-                f"no source group scanned this run")
+            if usable_stored < low_water:
+                log(f"pool: {usable_stored} usable women stored, below low water "
+                    f"{low_water}; add runs do not scan (the harvest runs do), so this "
+                    f"run spends its whole window adding")
+            else:
+                log(f"pool: {usable_stored} usable women stored (low water {low_water}); "
+                    f"no source group scanned this run")
         _seen = set()
         deduped = []
         for r in scan_refs:
@@ -1351,6 +1357,10 @@ async def run_live(settings):
         for i, t in enumerate(settings["targets"]):
             if i not in enabled_idx:
                 log(f"target {aliases[i]}: disabled, its sources still feed the pool")
+        catch_up = (os.environ.get("RUN_CATCH_UP") or "").strip() in ("1", "true", "yes")
+        if catch_up:
+            log("run mode: catch-up - each channel may use its whole remaining day "
+                "quota in this run, so a missed earlier slot is made up here")
         run_left = {}
         for i in enabled_idx:
             alias = aliases[i]
@@ -1360,7 +1370,10 @@ async def run_live(settings):
                 per_run = int(t.get("per_run_count") or 0)
             except Exception:
                 per_run = 0
-            run_left[alias] = min(remaining[alias], per_run) if per_run > 0 else remaining[alias]
+            if catch_up:
+                run_left[alias] = remaining[alias]
+            else:
+                run_left[alias] = min(remaining[alias], per_run) if per_run > 0 else remaining[alias]
             if remaining[alias] <= 0:
                 log(f"target {alias}: no places left this {half} for any account in this run "
                     f"(cap {half_cap(t, half)}, already {added_in_half(st, alias, half, accounts[0]['name'])})")
@@ -1379,14 +1392,10 @@ async def run_live(settings):
             log(f"target {alias}: members marked already-in-our-group {n_members}; "
                 f"{remaining[alias]} place(s) this {half}")
 
-        # t2 and t3 share five places, and which of them gets three flips every run
-        if "t2" in run_left and "t3" in run_left:
-            flip = int(st.get("runs", 0)) % 2
-            want_t2, want_t3 = (3, 2) if flip == 1 else (2, 3)
-            run_left["t2"] = min(run_left["t2"], want_t2)
-            run_left["t3"] = min(run_left["t3"], want_t3)
-            log(f"run split this run: t2 {run_left['t2']} / t3 {run_left['t3']} "
-                f"(run #{st.get('runs')}, {'odd' if flip else 'even'})")
+        # No channel borrows another's places: each one's run share comes from
+        # its own day plan, so nothing here can hold the day under its total.
+        log("run split this run: " + " / ".join(f"{a} {run_left.get(a, 0)}" for a in run_left)
+            + f" (run #{st.get('runs')}, catch-up {bool(catch_up)})")
 
         # ---- phase 3: hand the pool out, one person, one channel -----------
         pool = eligible_candidates(st, settings)
