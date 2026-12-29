@@ -1048,6 +1048,12 @@ def load_accounts():
                 continue
             if sess and all(sess != a["session"] for a in out):
                 out.append({"name": name, "session": sess})
+    # TG_ACCOUNT runs one account only: the schedule gives each account its own
+    # slot, so the adds never all happen at the same moment. Unset or "all"
+    # keeps the old behaviour of using every account in the run.
+    want = (os.environ.get("TG_ACCOUNT") or "").strip().lower()
+    if want and want not in ("all", "*"):
+        out = [a for a in out if a["name"].lower() == want]
     return out
 
 
@@ -1061,7 +1067,10 @@ async def run_live(settings):
     api_hash = os.environ.get("TG_API_HASH", "").strip()
     accounts_spec = load_accounts()
     if not api_id.isdigit() or not api_hash or not accounts_spec:
-        log("stop: TG_API_ID / TG_API_HASH / TG_SESSION missing in env secrets")
+        if (os.environ.get("TG_ACCOUNT") or "").strip():
+            log(f"stop: TG_ACCOUNT={os.environ.get('TG_ACCOUNT').strip()} matches no account in this run")
+        else:
+            log("stop: TG_API_ID / TG_API_HASH / TG_SESSION missing in env secrets")
         return 2
 
     st = load_state()  # raises before any Telegram connection if key is bad

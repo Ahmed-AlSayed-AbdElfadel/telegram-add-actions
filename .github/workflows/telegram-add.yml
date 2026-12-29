@@ -1,36 +1,35 @@
 # Code only: the settings live in the SETTINGS_JSON repository secret and are
 # written to settings.json at run time, so no group, channel or person is in
 # this repository. state.enc is committed back encrypted.
-# MIN-MINUTES RULE: 2 runs/day only, ONE ubuntu job only, no parallel jobs,
-# immediate exit when the per-run quota is done / first warning / 15-min cap.
-# Expected actual use ~3-5 min/run = ~180-300 min/month (see SCHEDULE.md).
+# ONE ACCOUNT PER RUN: each slot runs a single account for its own adds, so the
+# adds never all happen at the same moment, and a problem with one account
+# cannot ride on another's session. The pool and the "already entered" record
+# are global, so the same person is never added twice by any account.
+# STOP RULE: a warning-level stop (PeerFlood, FloodWait, spam warning) exits 3
+# and this workflow then disables itself, so every later slot is stopped too
+# until Ahmed is told and re-enables it.
 # Secrets live in GitHub Secrets, never in code:
-#   TG_API_ID, TG_API_HASH, TG_SESSION, STATE_ENCRYPTION_KEY
+#   TG_API_ID, TG_API_HASH, TG_SESSION, TG_SESSIONS, STATE_ENCRYPTION_KEY
 # state.enc is the only data file committed back (encrypted at rest).
 name: telegram-add-run
 
 on:
   schedule:
-    # 7-day random table, 2 runs/day. Times below are UTC (Cairo = UTC+2).
-    # See SCHEDULE.md for the Cairo times each row means.
-    - cron: "26 7 * * 1"
-    - cron: "7 19 * * 1"
-    - cron: "7 8 * * 2"
-    - cron: "27 19 * * 2"
-    - cron: "31 8 * * 3"
-    - cron: "13 19 * * 3"
-    - cron: "11 5 * * 4"
-    - cron: "28 14 * * 4"
-    - cron: "57 5 * * 5"
-    - cron: "44 16 * * 5"
-    - cron: "3 5 * * 6"
-    - cron: "28 12 * * 6"
-    - cron: "47 6 * * 0"
-    - cron: "6 17 * * 0"
+    # Four slots a day, one account each, inside his 12:00-23:59 posting window.
+    # Times are UTC; Cairo is UTC+2.
+    - cron: "0 11 * * *"   # 13:00 Cairo - main
+    - cron: "0 14 * * *"   # 16:00 Cairo - ahmed2
+    - cron: "0 17 * * *"   # 19:00 Cairo - mohamed2
+    - cron: "0 20 * * *"   # 22:00 Cairo - mohamed3
   workflow_dispatch:
+    inputs:
+      account:
+        description: "main, ahmed2, mohamed2, mohamed3, or all"
+        default: "main"
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: telegram-add-run
@@ -50,6 +49,27 @@ jobs:
       - name: Install dependencies
         run: pip install --disable-pip-version-check -r requirements.txt
 
+      - name: pick the account for this slot
+        id: slot
+        env:
+          SLOT_SCHEDULE: ${{ github.event.schedule }}
+          SLOT_INPUT: ${{ inputs.account }}
+        run: |
+          set -euo pipefail
+          case "$SLOT_SCHEDULE" in
+            "0 11 * * *") A=main ;;
+            "0 14 * * *") A=ahmed2 ;;
+            "0 17 * * *") A=mohamed2 ;;
+            "0 20 * * *") A=mohamed3 ;;
+            *)            A="$SLOT_INPUT" ;;
+          esac
+          case "$A" in
+            main|ahmed2|mohamed2|mohamed3|all) ;;
+            *) echo "::error::unknown account name for this run"; exit 1 ;;
+          esac
+          echo "slot account: $A"
+          echo "account=$A" >> "$GITHUB_OUTPUT"
+
       - name: write the settings from the repository secret
         env:
           SETTINGS_JSON: ${{ secrets.SETTINGS_JSON }}
@@ -62,16 +82,34 @@ jobs:
           printf '%s' "$SETTINGS_JSON" > settings.json
           python3 runner.py --check-settings
 
-      - name: Run adder (max 15 minutes, stops at first warning)
+      - name: Run adder (one account, stops at first warning)
+        id: bot
         timeout-minutes: 40
+        continue-on-error: true
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           TG_SESSION: ${{ secrets.TG_SESSION }}
           TG_SESSIONS: ${{ secrets.TG_SESSIONS }}
+          TG_ACCOUNT: ${{ steps.slot.outputs.account }}
           STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python runner.py --settings settings.json
+        run: |
+          set +e
+          python runner.py --settings settings.json
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: stop every slot on a warning
+        if: steps.bot.outputs.rc == '3'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "::warning::warning-level stop: disabling the workflow so no later slot runs"
+          gh workflow disable telegram-add.yml || true
+          gh workflow list --all | grep -i telegram-add || true
 
       - name: Save encrypted state back to the repository
         if: always()
