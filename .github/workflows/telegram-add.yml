@@ -15,12 +15,16 @@ name: telegram-add-run
 
 on:
   schedule:
-    # Four slots a day, one account each, inside his 12:00-23:59 posting window.
+    # Eight slots a day, two per account, inside his 12:00-23:59 posting window.
     # Times are UTC; Cairo is UTC+2.
-    - cron: "0 11 * * *"   # 13:00 Cairo - main
-    - cron: "0 14 * * *"   # 16:00 Cairo - ahmed2
-    - cron: "0 17 * * *"   # 19:00 Cairo - mohamed2
-    - cron: "0 20 * * *"   # 22:00 Cairo - mohamed3
+    - cron: "30 10 * * *"   # 12:30 Cairo - main
+    - cron: "30 11 * * *"   # 13:30 Cairo - ahmed2
+    - cron: "30 12 * * *"   # 14:30 Cairo - mohamed2
+    - cron: "30 13 * * *"   # 15:30 Cairo - mohamed3
+    - cron: "0 16 * * *"    # 18:00 Cairo - main, second run
+    - cron: "0 17 * * *"    # 19:00 Cairo - ahmed2, second run
+    - cron: "0 18 * * *"    # 20:00 Cairo - mohamed2, second run
+    - cron: "0 19 * * *"    # 21:00 Cairo - mohamed3, second run
   workflow_dispatch:
     inputs:
       account:
@@ -63,11 +67,11 @@ jobs:
         run: |
           set -euo pipefail
           case "$SLOT_SCHEDULE" in
-            "0 11 * * *") A=main ;;
-            "0 14 * * *") A=ahmed2 ;;
-            "0 17 * * *") A=mohamed2 ;;
-            "0 20 * * *") A=mohamed3 ;;
-            *)            A="$SLOT_INPUT" ;;
+            "30 10 * * *"|"0 16 * * *") A=main ;;
+            "30 11 * * *"|"0 17 * * *") A=ahmed2 ;;
+            "30 12 * * *"|"0 18 * * *") A=mohamed2 ;;
+            "30 13 * * *"|"0 19 * * *") A=mohamed3 ;;
+            *)                          A="$SLOT_INPUT" ;;
           esac
           case "$A" in
             main|ahmed2|mohamed2|mohamed3|all) ;;

@@ -1005,7 +1005,9 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
             # a GetParticipants flood would be a warning-level stop.
             paged += 1
             if paged % 200 == 0:
-                await asyncio.sleep(0.8)
+                # deep paging provoked a 17 s GetParticipants flood on 29 Dec:
+                # slow it down rather than test the limit again
+                await asyncio.sleep(2.0)
             if getattr(u, "id", None) is None or str(u.id) == str(me_id) or str(u.id) in admins:
                 continue
             row = person_row(u, skey, admin=1 if str(u.id) in admins else 0)
@@ -1775,8 +1777,11 @@ async def run_harvest(settings, passes=8):
                 except RunStopped:
                     raise
                 except Exception as e:
-                    log(f"source s{i+1}: harvest error {type(e).__name__}")
+                    import traceback
+                    log(f"source s{i+1}: harvest error {type(e).__name__}: {e}")
+                    log(traceback.format_exc().strip().splitlines()[-3])
                 save_state(st)
+                await asyncio.sleep(2.5)   # breathe between sources as well
             save_state(st)
             after_w = usable_women(st, settings)
             after_all = len(st.get("candidates") or {})
