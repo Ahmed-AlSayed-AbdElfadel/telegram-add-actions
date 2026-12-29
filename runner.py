@@ -59,6 +59,12 @@ Run limits:
     at run.pool_target usable women or run.scan_limit people scanned.
   - Each person is added to one of the enabled channels picked at random, not
     one source per channel.
+  - One or more accounts, rotated inside the run. Every account has its own
+    client, its own access hashes, its own pacing and its own daily cap
+    (run.accounts_per_day, default 20). The pool and the "added once, never
+    again" record are shared, so two accounts never add the same person. A
+    flood or warning takes out the account that hit it for the rest of the
+    day; the run only ends when every account is out.
   - A target can be switched off with "enabled": false. Its sources still
     feed the pool; it just adds nobody. Not an error, and its quota is not
     validated.
@@ -212,7 +218,7 @@ def targets_present(st, uid):
     return set(rec.get("groups") or [])
 
 
-def mark_entered(st, uid, target_alias, half=None):
+def mark_entered(st, uid, target_alias, half=None, account=None):
     uid = str(uid)
     rec = st["entered"].get(uid)
     rec = dict(rec) if isinstance(rec, dict) else {}
@@ -223,6 +229,8 @@ def mark_entered(st, uid, target_alias, half=None):
     if first_time:
         targets.append(target_alias)
     rec.update({"target": target_alias, "targets": targets, "at": now_iso()})
+    if account:
+        rec["account"] = account
     st["entered"][uid] = rec
     st["already_entered"][uid] = {"at": now_iso()}
     st["not_entered"].pop(uid, None)
@@ -933,7 +941,8 @@ async def build_entity_cache(client, deadline=None):
     return cache
 
 
-async def harvest_source(client, src, alias, st, settings, me_id, deadline, entity_cache=None):
+async def harvest_source(client, src, alias, st, settings, me_id, deadline, entity_cache=None,
+                         account=None):
     from telethon.tl.types import ChannelParticipantsAdmins
 
     scan = settings.get("scan") or {}
@@ -966,6 +975,10 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
                 continue
             row = person_row(u, skey, admin=1 if str(u.id) in admins else 0)
             if row:
+                if account:
+                    # An access hash only works for the account that fetched it,
+                    # so every account keeps its own map.
+                    st.setdefault("hashes", {}).setdefault(account, {})[str(u.id)] = u.access_hash
                 upsert_candidate(st, row)
                 found += 1
                 _k = row.get("seen", "hidden")
@@ -1003,6 +1016,39 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
     return found
 
 
+def load_accounts():
+    """The Telegram accounts this run may use.
+
+    TG_SESSIONS holds a JSON list of {"name": ..., "session": ...} objects, or
+    plain session strings; TG_SESSION is the single-account fallback. The
+    session strings are secrets and are never logged."""
+    raw = (os.environ.get("TG_SESSIONS") or "").strip()
+    out = []
+    if raw:
+        try:
+            data = json.loads(raw)
+        except Exception:
+            raise SystemExit("TG_SESSIONS is not valid JSON")
+        if isinstance(data, dict):
+            data = [data]
+        for i, item in enumerate(data):
+            if isinstance(item, str):
+                sess = item.strip()
+                name = f"acct{i+1}"
+            elif isinstance(item, dict):
+                sess = str(item.get("session") or "").strip()
+                name = str(item.get("name") or f"acct{i+1}")
+            else:
+                continue
+            if sess:
+                out.append({"name": name, "session": sess})
+    if not out:
+        one = (os.environ.get("TG_SESSION") or "").strip()
+        if one:
+            out.append({"name": "main", "session": one})
+    return out
+
+
 async def run_live(settings):
     from telethon import TelegramClient
     from telethon.sessions import StringSession
@@ -1011,8 +1057,8 @@ async def run_live(settings):
 
     api_id = os.environ.get("TG_API_ID", "").strip()
     api_hash = os.environ.get("TG_API_HASH", "").strip()
-    session = os.environ.get("TG_SESSION", "").strip()
-    if not api_id.isdigit() or not api_hash or not session:
+    accounts_spec = load_accounts()
+    if not api_id.isdigit() or not api_hash or not accounts_spec:
         log("stop: TG_API_ID / TG_API_HASH / TG_SESSION missing in env secrets")
         return 2
 
@@ -1025,16 +1071,43 @@ async def run_live(settings):
     st["runs"] = int(st.get("runs", 0)) + 1
     st["last_run_at"] = now_iso()
 
-    client = TelegramClient(StringSession(session), int(api_id), api_hash,
-                            device_model="Desktop", system_version="Windows 10")
-    await client.connect()
+    accounts = []
+    for spec in accounts_spec:
+        acc = {"name": spec["name"], "client": None, "me": None, "cache": None,
+               "last_invite": 0.0, "gap": 0.0, "stopped": None, "added": 0}
+        try:
+            aclient = TelegramClient(StringSession(spec["session"]), int(api_id), api_hash,
+                                     device_model="Desktop", system_version="Windows 10")
+            await aclient.connect()
+            if not await aclient.is_user_authorized():
+                log(f"account {acc['name']}: session is not authorized; skipped")
+                try:
+                    await aclient.disconnect()
+                except Exception:
+                    pass
+                continue
+            acc["client"] = aclient
+            acc["me"] = await aclient.get_me()
+            acc["cache"] = await build_entity_cache(aclient, deadline)
+            accounts.append(acc)
+        except RunStopped as e:
+            log(f"account {acc['name']}: {e}; skipped")
+    if not accounts:
+        log("stop: no authorized account in this run (no login flow in Actions runner)")
+        save_state(st)
+        return 2
+    log(f"accounts in this run: {len(accounts)} ({', '.join(a['name'] for a in accounts)})")
+    if len(accounts) == 1:
+        # With one account, every hash already stored in the pool was fetched
+        # by that account, so the pool needs no re-harvest for it.
+        _mine = st.setdefault("hashes", {}).setdefault(accounts[0]["name"], {})
+        for _uid, _cand in st["candidates"].items():
+            if _uid not in _mine and _cand.get("access_hash"):
+                _mine[_uid] = _cand["access_hash"]
+    client = accounts[0]["client"]
+    me = accounts[0]["me"]
+    entity_cache = accounts[0]["cache"]
     try:
-        if not await client.is_user_authorized():
-            log("stop: session is not authorized (no login flow in Actions runner)")
-            save_state(st)
-            return 2
-        me = await client.get_me()
-        entity_cache = await build_entity_cache(client, deadline)
 
         if st.get("known_day") != cairo_today():
             await refresh_known(client, st)
@@ -1055,10 +1128,15 @@ async def run_live(settings):
         usable_stored = usable_women(st, settings)
         # The pool is shared by every channel, so the only reason to scan is a
         # pool that has run low. Nothing else triggers a scan.
-        if usable_stored < low_water:
+        missing_hashes = [a["name"] for a in accounts if not st.get("hashes", {}).get(a["name"])]
+        if usable_stored < low_water or missing_hashes:
             scan_refs = list(sources)
-            log(f"pool: {usable_stored} usable women stored, below low water "
-                f"{low_water}; scanning the sources")
+            if missing_hashes:
+                log(f"pool: {usable_stored} usable women stored, but "
+                    f"{', '.join(missing_hashes)} has no access hashes yet; scanning the sources")
+            else:
+                log(f"pool: {usable_stored} usable women stored, below low water "
+                    f"{low_water}; scanning the sources")
         else:
             scan_refs = []
             log(f"pool: {usable_stored} usable women stored (low water {low_water}); "
@@ -1085,9 +1163,29 @@ async def run_live(settings):
             if usable_women(st, settings) >= pool_target:
                 log(f"stop harvesting: {pool_target} usable women already in the pool")
                 break
-            scanned += await harvest_source(client, ref, f"s{si+1}", st, settings,
-                                            me.id, deadline, entity_cache)
+            first_pass = True
+            for acc in accounts:
+                if acc["stopped"]:
+                    continue
+                if deadline_passed(deadline):
+                    break
+                try:
+                    n = await harvest_source(acc["client"], ref, f"s{si+1}", st, settings,
+                                             acc["me"].id, deadline, acc["cache"],
+                                             account=acc["name"])
+                except RunStopped as e:
+                    acc["stopped"] = str(e)
+                    log(f"account {acc['name']}: {e}; this account is out for today")
+                    continue
+                if first_pass:
+                    scanned += n
+                    first_pass = False
+                save_state(st)
+
+        if all(a["stopped"] for a in accounts):
+            log("stop: every account is out; run ended")
             save_state(st)
+            return 3
 
         # ---- phase 2: the enabled channels, their room, their members ------
         half = day_half(settings)
@@ -1177,6 +1275,51 @@ async def run_live(settings):
         skipped_gender = 0
         skipped_activity = 0
         held = 0
+        unresolvable = 0
+        hashes = st.setdefault("hashes", {})
+        acct_day = st.setdefault("added_by_day_account", {}).setdefault(cairo_today(), {})
+        stop_day = st.setdefault("account_stop", {}).setdefault(cairo_today(), {})
+        acct_cap = int((settings.get("run") or {}).get("accounts_per_day", 20))
+        multi = len(accounts) > 1
+
+        def acct_ready(acc):
+            if acc["stopped"] or stop_day.get(acc["name"]):
+                return False
+            return int(acct_day.get(acc["name"], 0)) < acct_cap
+
+        acct_rr = {"i": int(cairo_today().replace("-", "")) % len(accounts)}
+
+        def pick_account(uid, t):
+            """The account that should send this invite.
+
+            It must hold its own access hash for this person (a hash belongs to
+            the account that fetched it) and be out of neither its own daily cap
+            nor the day's stop list. Accounts take turns: the next one in the
+            rotation that is ready now, otherwise the one whose own wait ends
+            soonest."""
+            n = len(accounts)
+            options = []
+            for k in range(n):
+                idx = (acct_rr["i"] + k) % n
+                acc = accounts[idx]
+                if not acct_ready(acc):
+                    continue
+                h = hashes.get(acc["name"], {}).get(uid)
+                if not h:
+                    continue
+                wait = 0.0
+                if acc["last_invite"]:
+                    wait = max(0.0, (acc["last_invite"] + acc["gap"]) - time.monotonic())
+                options.append((idx, acc, wait, h))
+            if not options:
+                return None
+            for idx, acc, wait, h in options:
+                if wait <= 0.0:
+                    acct_rr["i"] = (idx + 1) % n
+                    return (acc, 0.0, h)
+            idx, acc, wait, h = min(options, key=lambda x: x[2])
+            acct_rr["i"] = (idx + 1) % n
+            return (acc, wait, h)
         for uid, cand in batch:
             if not live:
                 log("every enabled channel has filled its share of this half")
@@ -1214,15 +1357,20 @@ async def run_live(settings):
             ent = ents.get(alias)
             if ent is None:
                 continue
-            if invite_attempts > 0:
-                delay = invite_delay(t)
-                if delay > 0 and not await sleep_chunked(delay, deadline):
-                    log("stop: time budget reached during interval")
-                    break
+            pick = pick_account(uid, t)
+            if pick is None:
+                unresolvable += 1
+                continue
+            acc, wait, acc_hash = pick
+            if wait > 0 and not await sleep_chunked(wait, deadline):
+                log("stop: time budget reached during interval")
+                break
+            acc["gap"] = invite_delay(t)
+            acc["last_invite"] = time.monotonic()
             try:
-                await client(InviteToChannelRequest(
+                await acc["client"](InviteToChannelRequest(
                     channel=ent,
-                    users=[InputUser(user_id=int(uid), access_hash=int(cand["access_hash"]))]))
+                    users=[InputUser(user_id=int(uid), access_hash=int(acc_hash))]))
                 invite_attempts += 1
             except Exception as e:
                 invite_attempts += 1
@@ -1244,23 +1392,37 @@ async def run_live(settings):
                     save_state(st)
                     log(f"target {alias} skipped: {name}; the other channels continue")
                     continue
-                mark_not_entered(st, uid, "stop:" + name)
+                # A flood or a warning belongs to the account that hit it.
+                acc["stopped"] = name
+                stop_day[acc["name"]] = name
                 save_state(st)
-                log(f"stop: warning-level error {name} on target {alias}; run ended")
-                save_state(st)
-                return 3
-            mark_entered(st, uid, alias, half)
+                log(f"account {acc['name']}: {name} on target {alias}; that account is out for today")
+                if all(a["stopped"] or stop_day.get(a["name"]) for a in accounts):
+                    mark_not_entered(st, uid, "stop:" + name)
+                    save_state(st)
+                    log(f"stop: warning-level error {name} on target {alias}; run ended")
+                    return 3
+                continue
+            mark_entered(st, uid, alias, half, account=acc["name"])
             save_state(st)
             added_run += 1
+            acc["added"] += 1
+            acct_day[acc["name"]] = int(acct_day.get(acc["name"], 0)) + 1
             added_by_target[alias] = added_by_target.get(alias, 0) + 1
             remaining[alias] -= 1
             run_left[alias] = max(0, run_left.get(alias, 0) - 1)
             if remaining[alias] <= 0 or run_left[alias] <= 0:
                 live.remove(alias)
             log(f"target {alias}: added ok #{added_run} today {added_today(st)} "
-                f"({added_by_target[alias]} this {half}, {remaining[alias]} left)")
+                f"({added_by_target[alias]} this {half}, {remaining[alias]} left)"
+                + (f" by {acc['name']}" if multi else ""))
 
-        log(f"skips this run: gender {skipped_gender}, activity {skipped_activity}, held {held}")
+        log(f"skips this run: gender {skipped_gender}, activity {skipped_activity}, "
+            f"held {held}, no account could resolve {unresolvable}")
+        for acc in accounts:
+            log(f"account {acc['name']}: added {acc['added']}, "
+                f"today {int(acct_day.get(acc['name'], 0))}/{acct_cap}"
+                + (f", stopped: {acc['stopped']}" if acc["stopped"] else ""))
         for i in enabled_idx:
             alias = aliases[i]
             log(f"target {alias}: summary enabled=True half={half} "
@@ -1273,10 +1435,13 @@ async def run_live(settings):
         save_state(st)
         return 3
     finally:
-        try:
-            await client.disconnect()
-        except Exception:
-            pass
+        for acc in accounts:
+            if not acc.get("client"):
+                continue
+            try:
+                await acc["client"].disconnect()
+            except Exception:
+                pass
 
 
 # --------------------------------------------------------------- selftest

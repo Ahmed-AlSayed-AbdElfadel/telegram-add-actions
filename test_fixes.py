@@ -9,6 +9,7 @@ client, and every state file is written inside a throw-away temp directory.
 """
 import asyncio
 import contextlib
+import json
 import io
 import os
 import sys
@@ -237,6 +238,8 @@ ORIG_ASK = None
 
 
 def run_case(name, client, seed=None, gemini=None, settings=None, deadline=None, choice=None):
+    """One run against one client, or against a list of them for the
+    multi-account tests (the runner builds one client per session in order)."""
     # load_state/save_state bind STATE_PATH as a default argument at import
     # time, so the real file the module uses is its module-level value.
     d = tempfile.mkdtemp()
@@ -254,7 +257,21 @@ def run_case(name, client, seed=None, gemini=None, settings=None, deadline=None,
         st_seed = runner.empty_state()
         seed(st_seed)
         runner.save_state(st_seed, os.path.join(os.getcwd(), "state.enc"))
-    telethon.TelegramClient = lambda *a, **k: client
+    if isinstance(client, (list, tuple)):
+        _clients = list(client)
+        _seen = {"n": 0}
+
+        def _factory(*a, **k):
+            i = min(_seen["n"], len(_clients) - 1)
+            _seen["n"] += 1
+            return _clients[i]
+
+        telethon.TelegramClient = _factory
+        os.environ["TG_SESSIONS"] = json.dumps(
+            [{"name": f"a{i+1}", "session": f"sess{i+1}"} for i in range(len(_clients))])
+    else:
+        telethon.TelegramClient = lambda *a, **k: client
+        os.environ.pop("TG_SESSIONS", None)
     orig_deadline = runner.make_deadline
     orig_random = runner.random
     if deadline is not None:
@@ -887,6 +904,64 @@ check(rc == 0, "run exits 0")
 check(("admins", 1001) in c.read_calls and ("admins", 1002) in c.read_calls,
       "the whole pool is refreshed when it is below the low water mark")
 check("below low water 100; scanning the sources" in out, "the low-water reason is logged")
+
+
+# ---- AR: two accounts take turns, and the pool stays shared ---------------
+def two_clients(members_map=None, invite_error=None):
+    a = FakeClient(ents, members_map or members, invite_error=invite_error)
+    b = FakeClient(ents, members_map or members, invite_error=invite_error)
+    return [a, b]
+
+
+a, b = two_clients()
+rc, out, st, _ = run_case("AR two accounts rotate", [a, b])
+check(rc == 0, "two accounts: run exits 0")
+invited = [u for _, us in a.invites for u in us] + [u for _, us in b.invites for u in us]
+check(len(invited) == len(set(invited)), "no person was invited twice across the two accounts")
+check(bool(a.invites) and bool(b.invites), f"both accounts added somebody: {len(a.invites)} and {len(b.invites)}")
+check(all(st["entered"][str(u)].get("account") in ("a1", "a2") for u in invited),
+      "each add records which account made it")
+check("accounts in this run: 2 (a1, a2)" in out, "the run logs both accounts")
+
+# ---- AS: each account has its own daily cap ------------------------------
+def one_each():
+    s = make_settings()
+    s["run"]["accounts_per_day"] = 1
+    return s
+
+
+a, b = two_clients()
+rc, out, st, _ = run_case("AS per-account cap", [a, b], settings=one_each())
+total = sum(len(us) for _, us in a.invites) + sum(len(us) for _, us in b.invites)
+check(rc == 0, "per-account cap: run exits 0")
+check(total == 2, f"one add per account and no more: {total}")
+check(len(a.invites) <= 1 and len(b.invites) <= 1, "neither account went over its own cap")
+
+
+# ---- AT: a flood on one account does not stop the other -------------------
+class FloodingClient(FakeClient):
+    async def __call__(self, request):
+        if type(request).__name__ == "GetUsersRequest":
+            return await super().__call__(request)
+        raise PeerFloodError("too many requests")
+
+
+a = FakeClient(ents, members)
+b = FloodingClient(ents, members)
+rc, out, st, _ = run_case("AT one account floods", [a, b])
+check(rc == 0, "one flooded account does not end the run")
+check("account a2: PeerFloodError" in out, "the flood is logged against the account that hit it")
+check(len(a.invites) >= 1, f"the healthy account kept adding: {a.invites}")
+check(str(st.get("account_stop", {}).get(runner.cairo_today(), {}).get("a2", "")).startswith("PeerFlood"),
+      "the flooded account is marked out for the day")
+
+# ---- AU: when every account is out, the run ends -------------------------
+a = FloodingClient(ents, members)
+b = FloodingClient(ents, members)
+rc, out, st, _ = run_case("AU every account floods", [a, b])
+check(rc == 3, "with every account out the run exits 3")
+check("stop: warning-level error PeerFloodError" in out, "the stop is logged")
+check(out.count("that account is out for today") == 2, "both accounts were marked out")
 
 print("\n===== RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES")
 for f in fails:
