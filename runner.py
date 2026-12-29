@@ -1094,6 +1094,37 @@ def load_accounts():
     return out
 
 
+def daily_plan(settings, day=None):
+    """The day's allocation for one account, seeded by the date.
+
+    The same date always gives the same plan, so a day can be audited from the
+    log, but consecutive days differ so no channel sees the same number every
+    day. Per account per day: t1 12 or 14, t2 6 or 8, t3 6 or 8, which puts the
+    day's total across four accounts between 96 and 112 with each channel within
+    about 20% of its usual share."""
+    day = day or cairo_today()
+    rnd = random.Random("alloc-" + day)
+    # every combination that keeps four accounts between 96 and 112 a day:
+    # t1 12 or 14, t2 6 or 8, t3 6 or 8, never the 14/8/8 top (that is 120)
+    combos = [(12, 6, 6), (12, 6, 8), (12, 8, 6), (12, 8, 8),
+              (14, 6, 6), (14, 6, 8), (14, 8, 6)]
+    a, b, c = rnd.choice(combos)
+    return {"t1": a, "t2": b, "t3": c}
+
+
+def apply_daily_plan(settings):
+    """Put today's plan into the settings so every quota uses it."""
+    plan = daily_plan(settings)
+    for t in settings.get("targets") or []:
+        key = t.get("key")
+        if key in plan:
+            t["per_day"] = plan[key]
+            t["per_run_count"] = max(1, plan[key] // 2)
+            t["morning"] = plan[key]
+            t["evening"] = plan[key]
+    return plan
+
+
 async def run_live(settings):
     from telethon import TelegramClient
     from telethon.sessions import StringSession
@@ -1110,6 +1141,10 @@ async def run_live(settings):
             log("stop: TG_API_ID / TG_API_HASH / TG_SESSION missing in env secrets")
         return 2
 
+    plan = apply_daily_plan(settings)
+    log(f"plan for {cairo_today()}: per account per day t1 {plan['t1']}, t2 {plan['t2']}, "
+        f"t3 {plan['t3']} (per run {plan['t1'] // 2}/{plan['t2'] // 2}/{plan['t3'] // 2}); "
+        f"day total {4 * sum(plan.values())} across four accounts")
     st = load_state()  # raises before any Telegram connection if key is bad
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         log("warning: GEMINI_API_KEY is not set; names outside the dictionary "
