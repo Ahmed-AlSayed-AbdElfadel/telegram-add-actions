@@ -1007,6 +1007,8 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
     except Exception:
         GetParticipantsRequest = ChannelParticipantsSearch = None
         _paged = False
+    # a real TelegramClient is callable; the offline stub is not
+    _paged = _paged and callable(client)
     prog = st.setdefault("scan_progress", {}).setdefault(account or "main", {})
     offset = int(prog.get(str(skey), 0) or 0)
     if offset:
