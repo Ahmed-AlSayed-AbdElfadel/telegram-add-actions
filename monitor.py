@@ -34,6 +34,14 @@ ADD_SLOTS = [((12, 30), "main"), ((13, 30), "ahmed2"), ((14, 30), "mohamed2"),
 HARVEST_SLOTS = [((2, 0), "main"), ((4, 0), "main"), ((6, 0), "main"),
                  ((8, 0), "main"), ((10, 0), "main")]
 WORKFLOW = {"add": "telegram-add.yml", "harvest": "telegram-harvest.yml"}
+# Never main: main runs the adds and every harvest, and two processes on one
+# session can invalidate the login. The account that posted is also never one
+# whose own add run could still be finishing when the report goes out.
+POSTER = {"12:30": "ahmed2", "13:30": "mohamed2", "14:30": "mohamed2",
+          "15:30": "mohamed2", "18:00": "ahmed2", "19:00": "mohamed2",
+          "20:00": "mohamed3", "21:00": "ahmed2",
+          "02:00": "ahmed2", "04:00": "ahmed2", "06:00": "ahmed2",
+          "08:00": "ahmed2", "10:00": "ahmed2"}
 LABEL = {"add": "إضافة", "harvest": "فحص"}
 
 
@@ -102,16 +110,58 @@ def run_summary(run):
         return None, None
 
 
+async def resolve_chat(client, chat):
+    if not chat:
+        raise SystemExit("MONITOR_CHAT is not set")
+    if chat.lstrip("-").isdigit():
+        await client.get_dialogs()
+        return int(chat)
+    return chat
+
+
 async def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "--tick"
     accounts = runner.load_accounts()
-    want = (os.environ.get("MONITOR_ACCOUNT") or "ahmed2").strip().lower()
+    want = (os.environ.get("MONITOR_ACCOUNT") or "").strip().lower()
+    if not want and mode == "--tick":
+        now0 = datetime.now(CAIRO)
+        prev0, _ = pick(now0)
+        want = POSTER.get(prev0[0].strftime("%H:%M") if prev0 else "", "ahmed2")
+    want = want or "ahmed2"
     acc = next((a for a in accounts if a["name"].lower() == want), None) or accounts[0]
     client = TelegramClient(StringSession(acc["session"]), int(os.environ["TG_API_ID"]),
                             os.environ["TG_API_HASH"], flood_sleep_threshold=120)
     await client.connect()
     chat = os.environ.get("MONITOR_CHAT", "").strip()
     try:
+        if mode == "--setup":
+            from telethon.tl.functions.messages import ExportChatInviteRequest
+            link = (await client(ExportChatInviteRequest(await resolve_chat(client, chat)))).link
+            main_acc = next((a for a in accounts if a["name"] == "main"), None)
+            if not main_acc:
+                print("no main session in this run")
+                return
+            mclient = TelegramClient(StringSession(main_acc["session"]),
+                                     int(os.environ["TG_API_ID"]),
+                                     os.environ["TG_API_HASH"], flood_sleep_threshold=120)
+            await mclient.connect()
+            try:
+                from telethon.tl.functions.messages import ImportChatInviteRequest
+                from telethon.tl.functions.channels import JoinChannelRequest
+                try:
+                    res = await mclient(ImportChatInviteRequest(link.rsplit("+", 1)[-1]))
+                    print("main joined:", res.chats[0].title if res.chats else "ok")
+                except Exception as e:
+                    print("main join via link failed:", type(e).__name__, str(e)[:80])
+                    ent = await mclient.get_entity(link)
+                    await mclient(JoinChannelRequest(ent))
+                    print("main joined by entity")
+            finally:
+                await mclient.disconnect()
+            await client.send_message(await resolve_chat(client, chat),
+                                      "شاشة المتابعة جاهزة. هقولك الموعد الجاي ونتيجته.")
+            print("setup done")
+            return
         if mode == "--create":
             from telethon.tl.functions.channels import CreateChannelRequest
             res = await client(CreateChannelRequest(title=GROUP_TITLE,
@@ -121,7 +171,8 @@ async def main():
             print("MONITOR_CHAT_MARKED=-100%s" % new_id)
             return
         if mode == "--say":
-            await client.send_message(chat, sys.argv[2] if len(sys.argv) > 2 else "test")
+            await client.send_message(await resolve_chat(client, chat),
+                                      sys.argv[2] if len(sys.argv) > 2 else "test")
             print("posted")
             return
         now = datetime.now(CAIRO)
@@ -155,7 +206,7 @@ async def main():
         if nxt:
             tail = "\nالجاي: %s %s (%s)" % (nxt[0].strftime("%H:%M"), LABEL[nxt[1]], nxt[2])
         text = head + "\n" + body + tail
-        await client.send_message(chat, text)
+        await client.send_message(await resolve_chat(client, chat), text)
         print("posted: " + text.replace("\n", " | "))
     finally:
         await client.disconnect()

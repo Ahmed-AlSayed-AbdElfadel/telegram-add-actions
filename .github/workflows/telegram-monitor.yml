@@ -24,11 +24,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "tick = report the last slot, create = make the group, say = post a test line"
+        description: "tick = report the last slot, create = make the group, setup = let main in, say = post a test line"
         default: "tick"
       text:
         description: "the line for say"
         default: "اختبار"
+      account:
+        description: "leave empty: the report picks an account that is idle for that slot"
+        default: ""
 
 permissions:
   contents: read
@@ -56,9 +59,10 @@ jobs:
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSION: ${{ secrets.TG_SESSION }}
           TG_SESSIONS: ${{ secrets.TG_SESSIONS }}
           MONITOR_CHAT: ${{ secrets.MONITOR_CHAT }}
-          MONITOR_ACCOUNT: ahmed2
+          MONITOR_ACCOUNT: ${{ inputs.account }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ inputs.mode }}
           RUN_TEXT: ${{ inputs.text }}
@@ -66,6 +70,7 @@ jobs:
           set -u
           case "${RUN_MODE:-tick}" in
             create) python monitor.py --create ;;
+            setup)  python monitor.py --setup ;;
             say)    python monitor.py --say "${RUN_TEXT:-اختبار}" ;;
             tick)   python monitor.py --tick ;;
             *) echo "::error::unknown mode"; exit 1 ;;
