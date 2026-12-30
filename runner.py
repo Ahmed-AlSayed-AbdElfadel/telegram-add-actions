@@ -1467,6 +1467,8 @@ async def run_live(settings):
         held = 0
         unresolvable = 0
         hashes = st.setdefault("hashes", {})
+        log("hashes held: " + ", ".join(
+            f"{a['name']} {len(hashes.get(a['name'], {}) or {})}" for a in accounts))
         acct_day = st.setdefault("added_by_day_account", {}).setdefault(cairo_today(), {})
         stop_day = st.setdefault("account_stop", {}).setdefault(cairo_today(), {})
         acct_cap = int((settings.get("run") or {}).get("accounts_per_day", 20))
