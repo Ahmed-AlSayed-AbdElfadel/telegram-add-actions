@@ -178,6 +178,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "::warning::warning-level stop: disabling the workflow so no later slot runs"
+          gh variable set STOP_AT --body "$(TZ=Africa/Cairo date +%F):a warning-level stop" || true
           gh workflow disable telegram-add.yml || true
           gh workflow list --all | grep -i telegram-add || true
 

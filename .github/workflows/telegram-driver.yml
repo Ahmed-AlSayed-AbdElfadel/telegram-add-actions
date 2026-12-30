@@ -89,6 +89,33 @@ jobs:
               print("dispatched %s %s" % (kind, payload), flush=True)
           
           
+          def state(name):
+              return (api("/repos/%s/actions/workflows/%s" % (REPO, name)) or {}).get("state", "")
+
+
+          def stop_today():
+              try:
+                  v = api("/repos/%s/actions/variables/STOP_AT" % REPO)
+              except Exception:
+                  return ""
+              val = (v or {}).get("value", "")
+              return val if val.startswith(datetime.datetime.now(CAIRO).strftime("%Y-%m-%d")) else ""
+
+
+          healed = []
+          for name in ("telegram-add.yml", "telegram-harvest.yml", "telegram-monitor.yml"):
+              st = state(name)
+              if st and st != "active":
+                  if stop_today():
+                      print("%s is %s but a stop was recorded today; leaving it" % (name, st), flush=True)
+                  else:
+                      api("/repos/%s/actions/workflows/%s/enable" % (REPO, name), "PUT")
+                      healed.append("%s (%s)" % (name, st))
+                      print("re-enabled %s (was %s)" % (name, st), flush=True)
+          if healed:
+              dispatch("monitor", {"mode": "say",
+                                   "text": "كان فيه وركفلو مقفول ورجع شغال: " + ", ".join(healed)})
+
           now = datetime.datetime.now(CAIRO)
           today = now.date()
           print("driver at", now.strftime("%Y-%m-%d %H:%M"), flush=True)
