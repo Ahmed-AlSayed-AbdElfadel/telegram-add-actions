@@ -73,13 +73,19 @@ def gh(path):
 def find_run(kind, when):
     """The run of this workflow that belongs to that slot, if there is one."""
     data = gh("/repos/%s/actions/workflows/%s/runs?per_page=30" % (REPO, WORKFLOW[kind]))
+    # a run belongs to a slot if it started around it. The upper bound stops at
+    # the next slot, so a later run is never reported as this one's.
     lo = when - timedelta(minutes=20)
-    hi = when + timedelta(minutes=75)
+    hi = when + timedelta(minutes=45)
+    found = []
     for r in data.get("workflow_runs") or []:
         t = datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).astimezone(CAIRO)
         if lo <= t <= hi:
-            return r
-    return None
+            found.append((t, r))
+    if not found:
+        return None
+    done = [x for x in found if x[1].get("status") == "completed"]
+    return (done or found)[0][1]
 
 
 def run_summary(run):
