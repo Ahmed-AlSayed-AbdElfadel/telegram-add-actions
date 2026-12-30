@@ -98,6 +98,7 @@ PERSON_LEVEL_ERRORS = {
     "UserChannelsTooMuchError",
     "UsersTooMuchError",
     "ChatMemberAddFailedError",
+    "UserIdInvalidError",
 }
 ALREADY_ERRORS = {"UserAlreadyParticipantError"}
 
@@ -1279,13 +1280,10 @@ async def run_live(settings):
         save_state(st)
         return 2
     log(f"accounts in this run: {len(accounts)} ({', '.join(a['name'] for a in accounts)})")
-    if len(accounts) == 1:
-        # With one account, every hash already stored in the pool was fetched
-        # by that account, so the pool needs no re-harvest for it.
-        _mine = st.setdefault("hashes", {}).setdefault(accounts[0]["name"], {})
-        for _uid, _cand in st["candidates"].items():
-            if _uid not in _mine and _cand.get("access_hash"):
-                _mine[_uid] = _cand["access_hash"]
+    # An access hash only works for the account that fetched it. Handing one
+    # account another account's hashes makes every invite fail with
+    # UserIdInvalidError, so each account adds only people it resolved itself,
+    # and a harvest run on that account is what gives it people to add.
     client = accounts[0]["client"]
     me = accounts[0]["me"]
     entity_cache = accounts[0]["cache"]
