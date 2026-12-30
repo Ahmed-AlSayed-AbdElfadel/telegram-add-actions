@@ -1466,6 +1466,10 @@ async def run_live(settings):
         skipped_activity = 0
         held = 0
         unresolvable = 0
+
+        no_hash = 0
+
+        no_quota = 0
         hashes = st.setdefault("hashes", {})
         log("hashes held: " + ", ".join(
             f"{a['name']} {len(hashes.get(a['name'], {}) or {})}" for a in accounts))
@@ -1554,6 +1558,14 @@ async def run_live(settings):
             pick = pick_account(uid, t, alias)
             if pick is None:
                 unresolvable += 1
+                # say why: no hash for this person, or no quota left for it
+                _h = any(hashes.get(a["name"], {}).get(uid) for a in accounts)
+                _q = any(quota_for(st, settings, idx_by_alias[alias], half, aliases, a["name"]) > 0
+                         for a in accounts)
+                if _h and not _q:
+                    no_quota += 1
+                else:
+                    no_hash += 1
                 continue
             acc, wait, acc_hash = pick
             if wait > 0 and not await sleep_chunked(wait, deadline):
@@ -1612,7 +1624,7 @@ async def run_live(settings):
                 + (f" by {acc['name']}" if multi else ""))
 
         log(f"skips this run: gender {skipped_gender}, activity {skipped_activity}, "
-            f"held {held}, no account could resolve {unresolvable}")
+            f"held {held}, no hash {no_hash}, no quota {no_quota}")
         for acc in accounts:
             log(f"account {acc['name']}: added {acc['added']}, "
                 f"today {int(acct_day.get(acc['name'], 0))}/{acct_cap}"
