@@ -45,7 +45,7 @@ jobs:
           set -euo pipefail
           A="${SLOT_INPUT:-main}"
           case "$A" in
-            main|ahmed2|mohamed2|mohamed3) ;;
+            main|ahmed2|mohamed2|mohamed3|all) ;;
             *) echo "::error::unknown account name"; exit 1 ;;
           esac
           DEC=$(python3 - "$A" "${SKIP_ACCOUNTS:-}" <<'PY'
