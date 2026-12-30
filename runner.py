@@ -1455,6 +1455,15 @@ async def run_live(settings):
                     return a
             return None
 
+        # An access hash only works for the account that fetched it, so a run must
+        # look at the people its own accounts can actually resolve first. Sorting
+        # by resolvability does not drop anyone: the rest stay behind it in the pool.
+        _bh = st.setdefault("hashes", {})
+        _bnames = list(live) if live else []
+        if _bnames:
+            pool.sort(key=lambda kv: (
+                0 if any(_bh.get(_n, {}).get(kv[0]) for _n in _bnames) else 1,
+                -int(kv[1].get("msgs", 0)), int(kv[0])))
         batch = pool[:max(20, sum(remaining[a] for a in live) * SCAN_FACTOR)] if live else []
         if batch:
             apply_status(batch, await refresh_status(client, batch))
