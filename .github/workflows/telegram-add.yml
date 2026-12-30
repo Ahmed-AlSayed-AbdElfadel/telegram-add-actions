@@ -142,7 +142,9 @@ jobs:
 
       - name: Run adder (one account, stops at first warning)
         id: bot
-        if: steps.slot.outputs.skip != '1' 
+        # explicit '0': if the slot step itself failed, no session is opened at
+        # all. The old "!= 1" let a failed step fall through and run the account.
+        if: steps.slot.outputs.skip == '0'
         timeout-minutes: 50
         continue-on-error: true
         env:
