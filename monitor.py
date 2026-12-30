@@ -57,7 +57,10 @@ def slots_for(day):
 def pick(now):
     days = [now.date() - timedelta(days=1), now.date(), now.date() + timedelta(days=1)]
     all_slots = [s for d in days for s in slots_for(d)]
-    past = [s for s in all_slots if s[0] <= now - timedelta(minutes=2)]
+    # report the slot that has had time to finish, not the one that just
+    # started: an add run takes about 25 minutes, so anything younger than 30
+    # would only ever say "still running"
+    past = [s for s in all_slots if s[0] <= now - timedelta(minutes=30)]
     upcoming = [s for s in all_slots if s[0] > now]
     return (past[-1] if past else None), (upcoming[0] if upcoming else None)
 
