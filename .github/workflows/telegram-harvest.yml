@@ -70,7 +70,7 @@ jobs:
                   resume, rest = rest[-2] + ":" + rest[-1], rest[:-2]
               if acct in ",".join(rest).split(",") and (resume is None or hhmm < resume):
                   skip = "1"
-                  print("::notice::%s rests today%s" % (acct, "" if resume is None else " until " + resume))
+                  print("::notice::%s rests today%s" % (acct, "" if resume is None else " until " + resume), file=sys.stderr)
                   break
           print(skip)
           PY
