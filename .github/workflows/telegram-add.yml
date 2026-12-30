@@ -96,10 +96,9 @@ jobs:
           echo "skip=$DEC" >> "$GITHUB_OUTPUT"
           # the four second-run slots are the account's last chance that day, so
           # they may use whatever is left of its day quota (catch-up)
-          case "$SLOT_SCHEDULE" in
-            "0 16 * * *"|"0 17 * * *"|"0 18 * * *"|"0 19 * * *") C=1 ;;
-            *) C="${SLOT_CATCHUP:-0}" ;;
-          esac
+          # the cron no longer picks anything: the dispatcher says whether this
+          # is a catch-up run, so there is nothing to read from the schedule
+          C="${SLOT_CATCHUP:-0}"
           case "$C" in 1|0) ;; *) echo "::error::catch_up must be 0 or 1"; exit 1 ;; esac
           echo "catch_up=$C" >> "$GITHUB_OUTPUT"
 
