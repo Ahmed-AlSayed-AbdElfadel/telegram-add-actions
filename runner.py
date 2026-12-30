@@ -122,9 +122,19 @@ def is_flood(name):
 
 
 def check_read_error(e, where):
-    """A FloodWait in any read phase ends the run instead of letting it walk
-    into the invite step and collect one more refusal."""
+    """A FloodWait is a pace warning, not a restriction: wait the seconds
+    Telegram asks for and carry on. Anything else in the flood family
+    (PeerFlood, FloodPremiumWait on a restricted account) still stops the run."""
     name = type(e).__name__
+    if "FloodWait" in name:
+        wait = int(getattr(e, "seconds", 0) or 0)
+        wait = min(max(wait, 1), 600)
+        log(f"wait: Telegram asked for {wait} s during {where}; waiting, not stopping")
+        left = wait
+        while left > 0:
+            time.sleep(min(left, 30))
+            left -= 30
+        return
     if is_flood(name):
         raise RunStopped(f"stop: {name} during {where}: {e}")
 
@@ -1359,6 +1369,7 @@ async def run_live(settings):
                     scanned += n
                     first_pass = False
                 save_state(st)
+                await asyncio.sleep(3)
 
         if all(a["stopped"] for a in accounts):
             log("stop: every account is out; run ended")
