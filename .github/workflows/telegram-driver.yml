@@ -1,0 +1,122 @@
+# One scheduled workflow for the whole tool. GitHub drops cron fires when a
+# repository carries many schedules - it dropped 11:23, 18:23, 21:00 and the
+# 02:00 harvest on 29-30 December - so this file is the only cron left: every
+# ten minutes it works out which slot is due, dispatches the run if that slot
+# never happened, and dispatches the monitor once the slot is over. Everything
+# is idempotent: it looks for an existing run in the slot's window first.
+name: telegram-driver
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: telegram-driver
+  cancel-in-progress: false
+
+jobs:
+  drive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: dispatch what is due
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SKIP_ACCOUNTS: ${{ vars.SKIP_ACCOUNTS }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, urllib.request
+          from zoneinfo import ZoneInfo
+          
+          CAIRO = ZoneInfo("Africa/Cairo")
+          REPO = os.environ["REPO"]
+          TOKEN = os.environ["GH_TOKEN"]
+          ADD = [(12, 30, "main"), (13, 30, "ahmed2"), (14, 30, "mohamed2"), (15, 30, "mohamed3"),
+                 (18, 0, "main"), (19, 0, "ahmed2"), (20, 0, "mohamed2"), (21, 0, "mohamed3")]
+          HARVEST = [(2, 0), (4, 0), (6, 0), (8, 0), (10, 0)]
+          WF = {"add": "telegram-add.yml", "harvest": "telegram-harvest.yml", "monitor": "telegram-monitor.yml"}
+          
+          
+          def api(path, method="GET", body=None):
+              req = urllib.request.Request(
+                  "https://api.github.com" + path,
+                  data=json.dumps(body).encode() if body is not None else None,
+                  method=method,
+                  headers={"Authorization": "Bearer " + TOKEN, "Accept": "application/vnd.github+json",
+                           "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  raw = r.read().decode()
+                  return json.loads(raw) if raw.strip() else {}
+          
+          
+          def runs(kind):
+              data = api("/repos/%s/actions/workflows/%s/runs?per_page=40" % (REPO, WF[kind]))
+              out = []
+              for r in data.get("workflow_runs") or []:
+                  t = datetime.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).astimezone(CAIRO)
+                  out.append(t)
+              return out
+          
+          
+          def has_run(kind, lo, hi):
+              return any(lo <= t <= hi for t in runs(kind))
+          
+          
+          def skip_for(account, when):
+              for entry in (os.environ.get("SKIP_ACCOUNTS") or "").split():
+                  parts = entry.split(":")
+                  if not parts or parts[0] != when.strftime("%Y-%m-%d"):
+                      continue
+                  rest = parts[1:]
+                  resume = None
+                  if len(rest) >= 3 and rest[-2].isdigit() and rest[-1].isdigit():
+                      resume, rest = rest[-2] + ":" + rest[-1], rest[:-2]
+                  if account in ",".join(rest).split(","):
+                      if resume is None or when.strftime("%H:%M") < resume:
+                          return True
+              return False
+          
+          
+          def dispatch(kind, payload):
+              api("/repos/%s/actions/workflows/%s/dispatches" % (REPO, WF[kind]), "POST",
+                  {"ref": "main", "inputs": payload})
+              print("dispatched %s %s" % (kind, payload), flush=True)
+          
+          
+          now = datetime.datetime.now(CAIRO)
+          today = now.date()
+          print("driver at", now.strftime("%Y-%m-%d %H:%M"), flush=True)
+          
+          for h, m, acct in ADD:
+              when = datetime.datetime(today.year, today.month, today.day, h, m, tzinfo=CAIRO)
+              age = (now - when).total_seconds() / 60
+              if age < 0 or age > 60:
+                  continue
+              if not skip_for(acct, when) and not has_run(
+                      "add", when - datetime.timedelta(minutes=15), when + datetime.timedelta(minutes=70)):
+                  dispatch("add", {"account": acct, "mode": "run", "passes": "1",
+                                   "catch_up": "1" if h >= 18 else "0"})
+              if age >= 35 and not has_run("monitor", when + datetime.timedelta(minutes=30),
+                                           when + datetime.timedelta(minutes=75)):
+                  dispatch("monitor", {"mode": "tick"})
+          
+          for h, m in HARVEST:
+              when = datetime.datetime(today.year, today.month, today.day, h, m, tzinfo=CAIRO)
+              age = (now - when).total_seconds() / 60
+              if age < 0 or age > 60:
+                  continue
+              acct = "mohamed2" if skip_for("main", when) else "main"
+              if not has_run("harvest", when - datetime.timedelta(minutes=15),
+                             when + datetime.timedelta(minutes=70)):
+                  dispatch("harvest", {"account": acct})
+              if age >= 55 and not has_run("monitor", when + datetime.timedelta(minutes=45),
+                                           when + datetime.timedelta(minutes=80)):
+                  dispatch("monitor", {"mode": "tick"})
+          print("driver done", flush=True)
+          PY

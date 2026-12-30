@@ -14,17 +14,6 @@
 name: telegram-add-run
 
 on:
-  schedule:
-    # Eight slots a day, two per account, inside his 12:00-23:59 posting window.
-    # Times are UTC; Cairo is UTC+2.
-    - cron: "30 10 * * *"   # 12:30 Cairo - main
-    - cron: "30 11 * * *"   # 13:30 Cairo - ahmed2
-    - cron: "30 12 * * *"   # 14:30 Cairo - mohamed2
-    - cron: "30 13 * * *"   # 15:30 Cairo - mohamed3
-    - cron: "0 16 * * *"    # 18:00 Cairo - main, second run
-    - cron: "0 17 * * *"    # 19:00 Cairo - ahmed2, second run
-    - cron: "0 18 * * *"    # 20:00 Cairo - mohamed2, second run
-    - cron: "0 19 * * *"    # 21:00 Cairo - mohamed3, second run
   workflow_dispatch:
     inputs:
       account:
@@ -65,7 +54,6 @@ jobs:
       - name: pick the account for this slot
         id: slot
         env:
-          SLOT_SCHEDULE: ${{ github.event.schedule }}
           SLOT_INPUT: ${{ inputs.account }}
           SLOT_CATCHUP: ${{ inputs.catch_up }}
           SKIP_ACCOUNTS: ${{ vars.SKIP_ACCOUNTS }}

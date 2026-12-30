@@ -6,21 +6,6 @@
 name: telegram-monitor
 
 on:
-  schedule:
-    # reports land about 35 minutes after an add slot, 60 after a harvest slot
-    - cron: "5 11 * * *"    # 13:05 Cairo - the 12:30 add slot
-    - cron: "5 12 * * *"    # 14:05 Cairo - the 13:30 add slot
-    - cron: "5 13 * * *"    # 15:05 Cairo - the 14:30 add slot
-    - cron: "5 14 * * *"    # 16:05 Cairo - the 15:30 add slot
-    - cron: "35 16 * * *"   # 18:35 Cairo - the 18:00 add slot
-    - cron: "35 17 * * *"   # 19:35 Cairo - the 19:00 add slot
-    - cron: "35 18 * * *"   # 20:35 Cairo - the 20:00 add slot
-    - cron: "35 19 * * *"   # 21:35 Cairo - the 21:00 add slot
-    - cron: "0 1 * * *"     # 03:00 Cairo - the 02:00 harvest
-    - cron: "0 3 * * *"     # 05:00 Cairo - the 04:00 harvest
-    - cron: "0 5 * * *"     # 07:00 Cairo - the 06:00 harvest
-    - cron: "0 7 * * *"     # 09:00 Cairo - the 08:00 harvest
-    - cron: "0 9 * * *"     # 11:00 Cairo - the 10:00 harvest
   workflow_dispatch:
     inputs:
       mode:
