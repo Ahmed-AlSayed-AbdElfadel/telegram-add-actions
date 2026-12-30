@@ -34,14 +34,10 @@ ADD_SLOTS = [((12, 30), "main"), ((13, 30), "ahmed2"), ((14, 30), "mohamed2"),
 HARVEST_SLOTS = [((2, 0), "main"), ((4, 0), "main"), ((6, 0), "main"),
                  ((8, 0), "main"), ((10, 0), "main")]
 WORKFLOW = {"add": "telegram-add.yml", "harvest": "telegram-harvest.yml"}
-# Never main: main runs the adds and every harvest, and two processes on one
-# session can invalidate the login. The account that posted is also never one
-# whose own add run could still be finishing when the report goes out.
-POSTER = {"12:30": "ahmed2", "13:30": "mohamed2", "14:30": "mohamed2",
-          "15:30": "mohamed2", "18:00": "ahmed2", "19:00": "mohamed2",
-          "20:00": "mohamed3", "21:00": "ahmed2",
-          "02:00": "ahmed2", "04:00": "ahmed2", "06:00": "ahmed2",
-          "08:00": "ahmed2", "10:00": "ahmed2"}
+# One poster for every slot: ahmed2, which created the group and is the only
+# account besides main that is inside it. Main is never used - it runs the adds
+# and every harvest, and two processes on one session can invalidate the login.
+POSTER = {}
 LABEL = {"add": "إضافة", "harvest": "فحص"}
 
 
@@ -129,7 +125,7 @@ async def main():
     if not want and mode == "--tick":
         now0 = datetime.now(CAIRO)
         prev0, _ = pick(now0)
-        want = POSTER.get(prev0[0].strftime("%H:%M") if prev0 else "", "ahmed2")
+        want = "ahmed2"
     want = want or "ahmed2"
     acc = next((a for a in accounts if a["name"].lower() == want), None) or accounts[0]
     client = TelegramClient(StringSession(acc["session"]), int(os.environ["TG_API_ID"]),
