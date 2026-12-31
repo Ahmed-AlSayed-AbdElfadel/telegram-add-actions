@@ -698,8 +698,9 @@ async def sleep_chunked(seconds, deadline):
 
 
 def invite_delay(t):
-    lo = t.get("interval_min_sec")
-    hi = t.get("interval_max_sec")
+    # a run may carry its own pace, so the gap is not the same every session
+    lo = os.environ.get("RUN_PACE_MIN") or t.get("interval_min_sec")
+    hi = os.environ.get("RUN_PACE_MAX") or t.get("interval_max_sec")
     if lo is not None or hi is not None:
         lo_v = float(lo) if lo is not None else float(hi)
         hi_v = float(hi) if hi is not None else float(lo)

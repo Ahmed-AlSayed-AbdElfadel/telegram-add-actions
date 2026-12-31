@@ -31,6 +31,12 @@ on:
       stagger:
         description: "seconds to wait before starting, so the four accounts in a session do not move in lockstep"
         default: "0"
+      pace_min:
+        description: "shortest gap between invites in this run, seconds (never below 121)"
+        default: "121"
+      pace_max:
+        description: "longest gap between invites in this run, seconds"
+        default: "130"
 
 permissions:
   contents: write
@@ -171,6 +177,8 @@ jobs:
           RUN_MODE: ${{ steps.mode.outputs.mode }}
           RUN_PASSES: ${{ steps.mode.outputs.passes }}
           RUN_CATCH_UP: ${{ steps.slot.outputs.catch_up }}
+          RUN_PACE_MIN: ${{ inputs.pace_min }}
+          RUN_PACE_MAX: ${{ inputs.pace_max }}
           STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |

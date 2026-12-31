@@ -31,54 +31,80 @@ jobs:
           WAVE: ${{ inputs.wave }}
         run: |
           python3 - <<'PY'
-          import datetime, hashlib, json, os, random, time, urllib.request
+          import datetime, hashlib, itertools, json, os, random, time, urllib.request
           from zoneinfo import ZoneInfo
 
           CAIRO = ZoneInfo("Africa/Cairo")
           WAVES = [(12, 30), (16, 0), (19, 30)]
           ACCOUNTS = ("main", "ahmed2", "mohamed2", "mohamed3")
+          EPOCH = datetime.date(2026, 1, 1)
           repo = os.environ["REPO"]
           wave = int(os.environ.get("WAVE") or 1)
           if wave not in (1, 2, 3):
               raise SystemExit("wave must be 1, 2 or 3")
           now = datetime.datetime.now(CAIRO)
-          day = now.strftime("%Y-%m-%d")
 
 
-          def order_for(day):
-              """Wave 1's order: the lead rotates with the calendar, so two days
-              never share a lead, and the other three shuffle from the date."""
-              d = datetime.date.fromisoformat(day)
-              lead = ACCOUNTS[d.toordinal() % len(ACCOUNTS)]
+          def h(text):
+              return int(hashlib.sha256(text.encode()).hexdigest(), 16)
+
+
+          def lead_index(day):
+              """The lead moves by a random two or three places a day, never zero,
+              so no account leads twice running and there is no fixed cycle."""
+              k = 0
+              d = EPOCH
+              while d <= day:
+                  k = (k + 1 + (h("lead-%s" % d) % 2)) % len(ACCOUNTS)
+                  d += datetime.timedelta(days=1)
+              return (day.toordinal() + k) % len(ACCOUNTS)
+
+
+          def orders_for(day):
+              """Three wave orders in which no account holds a position twice."""
+              rng = random.Random(h("plan-%s" % day))
+              lead = ACCOUNTS[lead_index(day)]
               rest = [a for a in ACCOUNTS if a != lead]
-              random.Random(int(hashlib.sha256(("plan-%s" % day).encode()).hexdigest(), 16)).shuffle(rest)
-              return [lead] + rest
+              rng.shuffle(rest)
+              first = [lead] + rest
+              seen = {a: [i] for i, a in enumerate(first)}
+              perms = list(itertools.permutations(ACCOUNTS))
+              waves = [first]
+              for _ in range(2):
+                  ok = [p for p in perms if all(p.index(a) not in seen[a] for a in ACCOUNTS)]
+                  pick = rng.choice(ok)
+                  for i, a in enumerate(pick):
+                      seen[a].append(i)
+                  waves.append(list(pick))
+              return waves
 
 
           def plan_for(day):
-              """Each wave is a rotation of the same order, so an account never
-              holds the same position twice in a day."""
-              base = order_for(day)
-              rng = random.Random(int(hashlib.sha256(("jit-%s" % day).encode()).hexdigest(), 16))
-              jitter = {a: [rng.randint(0, 600) for _ in WAVES] for a in ACCOUNTS}
+              waves = orders_for(day)
+              rng = random.Random(h("jit-%s" % day))
               out = []
-              for wi, (h, m) in enumerate(WAVES):
-                  order = base[wi % len(base):] + base[:wi % len(base)]
+              for wi, (hh, mm) in enumerate(WAVES):
+                  block = rng.randint(0, 20)
                   rows = []
-                  for i, acct in enumerate(order):
-                      start = datetime.datetime(now.year, now.month, now.day, h, m, tzinfo=CAIRO) \
-                          + datetime.timedelta(minutes=30 * i, seconds=jitter[acct][wi])
-                      rows.append((acct, start, i + 1))
+                  for i, acct in enumerate(waves[wi]):
+                      jitter = rng.randint(0, 600)
+                      start = datetime.datetime(now.year, now.month, now.day, hh, mm, tzinfo=CAIRO) \
+                          + datetime.timedelta(minutes=block + 30 * i, seconds=jitter)
+                      lo = rng.randint(121, 135)
+                      hi = lo + rng.randint(5, 20)
+                      rows.append((acct, start, i + 1, lo, hi))
                   out.append(rows)
               return out
 
 
-          plan = plan_for(day)
-          print("plan for %s (lead rotates with the date, positions rotate inside the day):" % day, flush=True)
+          plan = plan_for(now.date())
+          print("plan for %s (seeded from the date; lead never repeats two days running):"
+                % now.strftime("%Y-%m-%d"), flush=True)
           for wi, rows in enumerate(plan, 1):
               print("  wave %d: %s" % (wi, ", ".join(
-                  "%s %s (pos %d)" % (a, st.strftime("%H:%M"), p) for a, st, p in rows)), flush=True)
-          for acct, start, pos in plan[wave - 1]:
+                  "%s %s (pos %d, pace %d-%d)" % (a, st.strftime("%H:%M"), p, lo, hi)
+                  for a, st, p, lo, hi in rows)), flush=True)
+          for acct, start, pos, lo, hi in plan[wave - 1]:
               wait = (start - datetime.datetime.now(CAIRO)).total_seconds()
               if wait < -600:
                   print("%s: its %s start has passed by more than ten minutes; not dispatching"
@@ -89,7 +115,8 @@ jobs:
                   time.sleep(wait)
               payload = {"ref": "main", "inputs": {"account": acct, "mode": "run", "passes": "1",
                                                    "catch_up": "1" if wave == 3 else "0",
-                                                   "stagger": "0"}}
+                                                   "stagger": "0",
+                                                   "pace_min": str(lo), "pace_max": str(hi)}}
               req = urllib.request.Request(
                   "https://api.github.com/repos/%s/actions/workflows/telegram-add.yml/dispatches" % repo,
                   data=json.dumps(payload).encode(), method="POST",
@@ -97,5 +124,6 @@ jobs:
                            "Accept": "application/vnd.github+json",
                            "Content-Type": "application/json"})
               with urllib.request.urlopen(req, timeout=30) as r:
-                  print("dispatched %s at %s (http %s)" % (acct, datetime.datetime.now(CAIRO).strftime("%H:%M"), r.status), flush=True)
+                  print("dispatched %s at %s with pace %d-%d (http %s)"
+                        % (acct, datetime.datetime.now(CAIRO).strftime("%H:%M"), lo, hi, r.status), flush=True)
           PY
