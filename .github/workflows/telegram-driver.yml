@@ -104,12 +104,23 @@ jobs:
 
 
           def stop_today():
+              """A stop recorded today, by the workflow itself (a file in the repo)
+              or by hand (the variable). Either one keeps everything disabled."""
+              today = datetime.datetime.now(CAIRO).strftime("%Y-%m-%d")
+              try:
+                  import base64 as _b64
+                  f = api("/repos/%s/contents/STOP_AT" % REPO)
+                  text = _b64.b64decode((f or {}).get("content", "") or "").decode("utf-8", "replace")
+                  if text.startswith(today):
+                      return text.strip()[:120]
+              except Exception:
+                  pass
               try:
                   v = api("/repos/%s/actions/variables/STOP_AT" % REPO)
               except Exception:
                   return ""
               val = (v or {}).get("value", "")
-              return val if val.startswith(datetime.datetime.now(CAIRO).strftime("%Y-%m-%d")) else ""
+              return val if val.startswith(today) else ""
 
 
           healed = []

@@ -207,7 +207,17 @@ jobs:
         run: |
           set -euo pipefail
           echo "::warning::warning-level stop: disabling the workflow so no later slot runs"
-          gh variable set STOP_AT --body "$(TZ=Africa/Cairo date +%F):a warning-level stop" || true
+          # the token cannot always write repository variables, so record the stop
+          # in the repository itself, which the dispatcher reads before re-enabling
+          DAY="$(TZ=Africa/Cairo date +%F)"
+          printf '%s: warning-level stop in run %s\n' "$DAY" "${GITHUB_RUN_ID:-?}" > STOP_AT
+          git add STOP_AT
+          git -c user.name="instinct-bot" -c user.email="bot@users.noreply.github.com" \
+              commit -m "stop: warning-level stop on $DAY [skip ci]" || true
+          for attempt in 1 2 3; do
+            git push origin "HEAD:${GITHUB_REF_NAME:-main}" && break || sleep $((attempt * 3))
+          done || echo "::warning::could not push the STOP_AT marker"
+          gh variable set STOP_AT --body "$DAY: warning-level stop in run ${GITHUB_RUN_ID:-?}" || true
           gh workflow disable telegram-add.yml || true
           gh workflow list --all | grep -i telegram-add || true
 
