@@ -1900,6 +1900,23 @@ async def run_harvest(settings, passes=8):
     """Deep harvest only: read every source as far as it goes, pass after pass,
     until a pass adds nobody new or the time budget runs out. No invites, no
     targets, no messages - only the pool in the encrypted state grows."""
+    # Every account keeps its own access hashes, so a run asked for "all" (or
+    # given no account at all) has to read with each of them, not just the first.
+    _want = (os.environ.get("TG_ACCOUNT") or "").strip().lower()
+    if _want in ("", "all", "*"):
+        _names = [a["name"] for a in load_accounts()]
+        if len(_names) > 1:
+            _total = int((settings.get("run") or {}).get("max_minutes", 45))
+            _slice = max(4, _total // len(_names))
+            for _n in _names:
+                os.environ["TG_ACCOUNT"] = _n
+                settings.setdefault("run", {})["max_minutes"] = _slice
+                log(f"harvest: {_n} gets {_slice} of {_total} minutes of this run")
+                _rc = await run_harvest(settings, passes)
+                if _rc not in (0, None):
+                    log(f"harvest: {_n} ended with {_rc}; continuing with the next account")
+            os.environ.pop("TG_ACCOUNT", None)
+            return 0
     from telethon import TelegramClient
     from telethon.sessions import StringSession
 
