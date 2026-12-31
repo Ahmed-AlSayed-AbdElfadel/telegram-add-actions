@@ -2144,9 +2144,10 @@ async def run_hash_audit(settings, sample=20):
                 log(f"hash audit: {acc['name']} session is not authorized")
                 continue
             first_err = ""
+            from telethon.tl.functions.users import GetUsersRequest
             for uid in uids:
                 try:
-                    got = await client.get_users(InputUser(int(uid), int(held[uid])))
+                    got = await client(GetUsersRequest([InputUser(int(uid), int(held[uid]))]))
                     ok += 1 if got else 0
                 except Exception as e:
                     bad += 1
