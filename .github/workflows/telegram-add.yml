@@ -115,7 +115,9 @@ jobs:
           now = datetime.datetime.now(zoneinfo.ZoneInfo("Africa/Cairo"))
           today, hhmm = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
           skip = "0"
-          if acct in [x.strip() for x in off.split(",") if x.strip()]:
+          # the variable is comma-separated and the repo file is appended with a space,
+          # so split on both: "ahmed2,mohamed3 mohamed3" must still match mohamed3
+          if acct in [x.strip() for x in off.replace(",", " ").split() if x.strip()]:
               print("::notice::%s is off the rotation (ACCOUNTS_OFF)" % acct, file=sys.stderr)
               print("1")
               raise SystemExit(0)
