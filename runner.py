@@ -266,17 +266,24 @@ def resume_note(st, account):
     return cp
 
 
-async def send_alert(client, text):
-    """One short message to Ahmed's monitoring group when a run stops.
+async def send_alert(client, text, settings=None):
+    """One short message to Ahmed's own Telegram when a run stops.
 
-    Never let a failed alert hide the stop itself."""
-    chat = (os.environ.get("MONITOR_CHAT") or "").strip()
-    if not chat or client is None:
-        log("alert: no MONITOR_CHAT set, so the stop was only logged")
+    It goes to his DM, not to a group: the alert chat is his own account, and an
+    account that is itself his sends to its own saved messages. Never let a
+    failed alert hide the stop itself."""
+    chat = ((settings or {}).get("run") or {}).get("alert_chat") or os.environ.get("ALERT_CHAT")
+    if client is None:
+        log("alert: no client, so the stop was only logged")
         return False
     try:
-        await client.send_message(int(chat), text)
-        log("alert: sent to the monitoring group")
+        me = await client.get_me()
+        target = "me" if str(me.id) == str(chat) else int(chat)
+    except Exception:
+        target = "me"
+    try:
+        await client.send_message(target, text)
+        log(f"alert: sent to {target}")
         return True
     except Exception as e:
         log(f"alert: could not send ({type(e).__name__}); the stop is still in the log")
@@ -1693,7 +1700,7 @@ async def run_live(settings):
                                 f"وقف: {acc['name']} على {alias}\n"
                                 f"{name} {invalid_total} مرة في التشغيل، {invalid_streak} ورا بعض\n"
                                 f"اتضاف {cp.get('account_today')} النهاردة قبل الوقفة\n"
-                                f"الحالة محفوظة عند {cp.get('at')} - الهاشات مش موثوقة، محتاج تصفير")
+                                f"الحالة محفوظة عند {cp.get('at')} - الهاشات مش موثوقة، محتاج تصفير", settings)
                             if all(a["stopped"] or stop_day.get(a["name"]) for a in accounts):
                                 log(f"stop: warning-level error {name} pattern on target {alias}; run ended")
                                 return 3
@@ -1715,7 +1722,7 @@ async def run_live(settings):
                     f"وقف: {acc['name']} على {alias}\n"
                     f"{name}\n"
                     f"اتضاف {cp.get('account_today')} النهاردة قبل الوقفة\n"
-                    f"الحالة محفوظة عند {cp.get('at')} - يرجع يكمّل من نفس المكان بعد ما تتصلح")
+                    f"الحالة محفوظة عند {cp.get('at')} - يرجع يكمّل من نفس المكان بعد ما تتصلح", settings)
                 if all(a["stopped"] or stop_day.get(a["name"]) for a in accounts):
                     mark_not_entered(st, uid, "stop:" + name)
                     save_state(st)
@@ -2031,7 +2038,7 @@ async def run_test_alert(settings):
             f"لو حصلت: حساب {acc['name']} على t3\n"
             "PeerFloodError\n"
             "اتضاف 7 النهاردة قبل الوقفة\n"
-            "الحالة محفوظة عند 11:52 - يرجع يكمّل من نفس المكان بعد ما تتصلح")
+            "الحالة محفوظة عند 11:52 - يرجع يكمّل من نفس المكان بعد ما تتصلح", settings)
         log(f"test alert: {'sent' if ok else 'not sent'}")
     finally:
         await client.disconnect()
