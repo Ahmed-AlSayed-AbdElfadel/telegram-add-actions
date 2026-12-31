@@ -2034,7 +2034,7 @@ async def run_test_alert(settings):
     await client.connect()
     try:
         ok = await send_alert(client,
-            "دي رسالة تجربة - مش حصل مشكلة حقيقية\n"
+            "local_kit | رسالة تجربة - مفيش مشكلة حقيقية\n"
             f"لو حصلت: حساب {acc['name']} على t3\n"
             "PeerFloodError\n"
             "اتضاف 7 النهاردة قبل الوقفة\n"
