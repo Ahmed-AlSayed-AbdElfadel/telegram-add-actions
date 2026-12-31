@@ -1,0 +1,90 @@
+# The day's rotation. Three waves a day at fixed anchors, but which account goes
+# first, and when exactly, is seeded from the Cairo date: reproducible after the
+# fact, different every day. This job waits and dispatches each account's run at
+# its own minute, so the accounts never keep a fixed slot.
+name: telegram-plan
+
+on:
+  workflow_dispatch:
+    inputs:
+      wave:
+        description: "1 = 12:30-14:30, 2 = 16:00-18:00, 3 = 19:30-21:30"
+        default: "1"
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: telegram-plan-${{ inputs.wave }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Dispatch the wave at the times the day's plan gives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          WAVE: ${{ inputs.wave }}
+        run: |
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, random, subprocess, time, urllib.request
+          from zoneinfo import ZoneInfo
+
+          CAIRO = ZoneInfo("Africa/Cairo")
+          WAVES = [(12, 30), (16, 0), (19, 30)]
+          ACCOUNTS = ("main", "ahmed2", "mohamed2", "mohamed3")
+          repo = os.environ["REPO"]
+          wave = int(os.environ.get("WAVE") or 1)
+          if wave not in (1, 2, 3):
+              raise SystemExit("wave must be 1, 2 or 3")
+          now = datetime.datetime.now(CAIRO)
+          day = now.strftime("%Y-%m-%d")
+
+
+          def plan_for(day):
+              out = []
+              for wi, (h, m) in enumerate(WAVES):
+                  rng = random.Random(int(hashlib.sha256(
+                      ("plan-%s-%d" % (day, wi)).encode()).hexdigest(), 16))
+                  order = list(ACCOUNTS)
+                  rng.shuffle(order)
+                  rows = []
+                  for i, acct in enumerate(order):
+                      jitter = rng.randint(0, 600)
+                      start = datetime.datetime(now.year, now.month, now.day, h, m, tzinfo=CAIRO) \
+                          + datetime.timedelta(minutes=30 * i, seconds=jitter)
+                      rows.append((acct, start))
+                  out.append(rows)
+              return out
+
+
+          plan = plan_for(day)
+          print("plan for %s (seeded from the date, so it can be rebuilt):" % day, flush=True)
+          for wi, rows in enumerate(plan, 1):
+              print("  wave %d: %s" % (wi, ", ".join(
+                  "%s %s" % (a, s.strftime("%H:%M")) for a, s in rows)), flush=True)
+          for acct, start in plan[wave - 1]:
+              wait = (start - datetime.datetime.now(CAIRO)).total_seconds()
+              if wait < -600:
+                  print("%s: its %s start has passed by more than ten minutes; not dispatching"
+                        % (acct, start.strftime("%H:%M")), flush=True)
+                  continue
+              if wait > 0:
+                  print("waiting %.0f s for %s at %s" % (wait, acct, start.strftime("%H:%M")), flush=True)
+                  time.sleep(wait)
+              payload = {"ref": "main", "inputs": {"account": acct, "mode": "run", "passes": "1",
+                                                   "catch_up": "1" if wave == 3 else "0",
+                                                   "stagger": "0"}}
+              req = urllib.request.Request(
+                  "https://api.github.com/repos/%s/actions/workflows/telegram-add.yml/dispatches" % repo,
+                  data=json.dumps(payload).encode(), method="POST",
+                  headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                           "Accept": "application/vnd.github+json",
+                           "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print("dispatched %s at %s (http %s)" % (acct, datetime.datetime.now(CAIRO).strftime("%H:%M"), r.status), flush=True)
+          PY
