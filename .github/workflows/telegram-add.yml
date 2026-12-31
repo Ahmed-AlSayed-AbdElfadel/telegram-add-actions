@@ -37,9 +37,7 @@ permissions:
   actions: write
 
 concurrency:
-  # one run per account at a time; different accounts run side by side, which is
-  # what lets all four work the same session a few minutes apart
-  group: telegram-add-run-${{ inputs.account }}
+  group: telegram-add-run
   cancel-in-progress: false
 
 jobs:
