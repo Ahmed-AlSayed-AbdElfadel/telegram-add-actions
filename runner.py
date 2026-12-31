@@ -1997,6 +1997,9 @@ def main():
     ap.add_argument("--check-settings", action="store_true", help="validate settings only, no Telegram")
     ap.add_argument("--harvest", action="store_true", help="scan the sources only: grow the pool, invite nobody")
     ap.add_argument("--passes", type=int, default=8, help="how many harvest passes to try (default 8)")
+    ap.add_argument("--reset-hashes", metavar="ACCOUNT", default="",
+                    help="forget every access hash stored for one account, so the next harvest "
+                         "replaces them with hashes that account resolved itself")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
@@ -2013,6 +2016,15 @@ def main():
         for e in errs:
             print(f"SETTINGS ERROR: {e}")
         return 1
+    if args.reset_hashes:
+        name = args.reset_hashes.strip()
+        st = load_state()
+        had = len((st.get("hashes") or {}).get(name) or {})
+        st.setdefault("hashes", {})[name] = {}
+        save_state(st)
+        log(f"reset hashes for {name}: forgot {had} stored access hash(es); "
+            f"the next harvest with this account will store its own")
+        return 0
     if args.harvest:
         return asyncio.run(run_harvest(settings, args.passes))
     return asyncio.run(run_live(settings))
