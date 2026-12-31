@@ -234,6 +234,34 @@ def targets_present(st, uid):
     return set(rec.get("groups") or [])
 
 
+def write_alert_file(account, alias, error, adds_before, cp, extra=""):
+    """The alert, as a file in the repository, at a fixed path.
+
+    A watcher reads this and relays it; the file is the delivery path that
+    matters, so it is written on the spot and committed by the stop step."""
+    import json as _json
+    payload = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "account": account,
+        "target": alias,
+        "error": str(error),
+        "added_before_stop": int(adds_before or 0),
+        "state_saved_at": (cp or {}).get("at"),
+        "checkpoint": cp or {},
+        "note": extra,
+        "source": "telegram-add-actions",
+    }
+    try:
+        os.makedirs("alerts", exist_ok=True)
+        with open(os.path.join("alerts", "latest.json"), "w", encoding="utf-8") as fh:
+            _json.dump(payload, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+        log("alert file: alerts/latest.json written")
+    except Exception as e:
+        log(f"alert file: could not write ({type(e).__name__})")
+    return payload
+
+
 def write_checkpoint(st, account, alias=None, uid=None, half=None, note=""):
     """Where this account stopped, written after every add and on every stop.
 
@@ -1692,6 +1720,10 @@ async def run_live(settings):
                             acc["stopped"] = name
                             stop_day[acc["name"]] = name
                             cp = write_checkpoint(st, acc["name"], alias, uid, half, note=name + " pattern")
+                            write_alert_file(acc["name"], alias,
+                                             f"{name} {invalid_total} in the run, {invalid_streak} in a row",
+                                             cp.get("account_today"), cp,
+                                             extra="hashes not trusted")
                             log(f"account {acc['name']}: {name} pattern "
                                 f"({invalid_streak} in a row, {invalid_total} in the run); "
                                 f"that account is out for today")
@@ -1717,6 +1749,7 @@ async def run_live(settings):
                 acc["stopped"] = name
                 stop_day[acc["name"]] = name
                 cp = write_checkpoint(st, acc["name"], alias, uid, half, note=name)
+                write_alert_file(acc["name"], alias, name, cp.get("account_today"), cp)
                 log(f"account {acc['name']}: {name} on target {alias}; that account is out for today")
                 await send_alert(acc["client"],
                     f"local_kit | وقف: {acc['name']} على {alias}\n"
@@ -1749,6 +1782,10 @@ async def run_live(settings):
             if invite_attempts >= 6 and invite_attempts > 2 * max(added_run, 1):
                 log(f"stop: {invite_attempts} attempts for {added_run} adds is more than double; "
                     f"run ended before it becomes a flood")
+                cp = write_checkpoint(st, acc["name"], alias, uid, half, note="attempt ratio")
+                write_alert_file(acc["name"], alias,
+                                 f"{invite_attempts} attempts for {added_run} adds",
+                                 cp.get("account_today"), cp, extra="attempt/add ratio above double")
                 return 3
 
         log(f"skips this run: gender {skipped_gender}, activity {skipped_activity}, "

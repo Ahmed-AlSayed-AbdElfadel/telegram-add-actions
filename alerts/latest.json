@@ -1,0 +1,10 @@
+{
+  "ts": null,
+  "account": null,
+  "target": null,
+  "error": null,
+  "added_before_stop": 0,
+  "state_saved_at": null,
+  "note": "placeholder: every stop overwrites this file",
+  "source": "telegram-add-actions"
+}

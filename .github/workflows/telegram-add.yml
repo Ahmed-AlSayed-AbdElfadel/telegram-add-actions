@@ -246,7 +246,15 @@ jobs:
               done || echo "::warning::could not push the ACCOUNTS_OFF marker"
             fi
           fi
-          git add STOP_AT
+          mkdir -p alerts
+          if [ ! -s alerts/latest.json ]; then
+            printf '{"ts":"%s","account":"%s","target":"?","error":"run ended with rc 3 but wrote no alert","added_before_stop":0,"state_saved_at":null,"note":"fallback written by the workflow","source":"telegram-add-actions"}\n' \
+              "$(TZ=Africa/Cairo date +%FT%T%z)" "${A:-unknown}" > alerts/latest.json
+          fi
+          python3 -c "import json;json.load(open('alerts/latest.json'))" || \
+            printf '{"ts":"%s","account":"%s","target":"?","error":"the alert file was not valid json","added_before_stop":0,"state_saved_at":null}\n' \
+              "$(TZ=Africa/Cairo date +%FT%T%z)" "${A:-unknown}" > alerts/latest.json
+          git add STOP_AT alerts/latest.json
           git -c user.name="instinct-bot" -c user.email="bot@users.noreply.github.com" \
               commit -m "stop: warning-level stop on $DAY [skip ci]" || true
           for attempt in 1 2 3; do
