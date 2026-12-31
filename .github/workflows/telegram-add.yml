@@ -89,7 +89,19 @@ jobs:
               with urllib.request.urlopen(req, timeout=20) as r:
                   data = json.loads(r.read().decode())
               text = base64.b64decode(data.get("content", "")).decode("utf-8", "replace")
-              print(" ".join(x.strip() for x in text.replace("\n", ",").split(",") if x.strip()))
+              # entries look like "<account>: <date> [<time>] OFF_ACCOUNT: ..."; only
+              # today's are honoured, so a rest cannot last forever by accident
+              import datetime, zoneinfo
+              today = datetime.datetime.now(zoneinfo.ZoneInfo("Africa/Cairo")).strftime("%Y-%m-%d")
+              keep = []
+              for line in text.splitlines():
+                  line = line.strip()
+                  if not line or ":" not in line:
+                      continue
+                  acct, rest = line.split(":", 1)
+                  if rest.strip().startswith(today):
+                      keep.append(acct.strip())
+              print(",".join(keep))
           except Exception:
               print("")
           PY
