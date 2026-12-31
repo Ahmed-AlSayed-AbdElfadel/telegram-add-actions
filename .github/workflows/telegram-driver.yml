@@ -40,9 +40,9 @@ jobs:
           TOKEN = os.environ["GH_TOKEN"]
           # three slots per account, 45 minutes apart, so 50 a day is spread
           # across the afternoon and evening instead of one burst
-          # three waves a day at fixed anchors; the order and the minutes inside
-          # a wave come from telegram-plan.yml, which seeds them from the date
-          WAVES = [(12, 30), (16, 0), (19, 30)]
+          # three session windows; the order, the minutes inside each one and the
+          # pace come from telegram-plan.yml, seeded from the date
+          WAVES = [(10, 0), (15, 0), (20, 0)]
           HARVEST = [(2, 0), (4, 0), (6, 0), (8, 0), (10, 0)]
           WF = {"add": "telegram-add.yml", "harvest": "telegram-harvest.yml", "monitor": "telegram-monitor.yml",
                 "plan": "telegram-plan.yml"}

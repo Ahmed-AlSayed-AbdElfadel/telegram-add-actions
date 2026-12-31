@@ -35,9 +35,12 @@ jobs:
           from zoneinfo import ZoneInfo
 
           CAIRO = ZoneInfo("Africa/Cairo")
-          WAVES = [(12, 30), (16, 0), (19, 30)]
+          # each session must be over before its window closes: the last account
+          # starts early enough that its 45-minute run ends inside the window
+          WINDOWS = [((10, 0), (14, 0)), ((15, 0), (19, 0)), ((20, 0), (23, 0))]
           ACCOUNTS = ("main", "ahmed2", "mohamed2", "mohamed3")
           EPOCH = datetime.date(2026, 1, 1)
+          RUN_MIN = 45
           repo = os.environ["REPO"]
           wave = int(os.environ.get("WAVE") or 1)
           if wave not in (1, 2, 3):
@@ -50,8 +53,8 @@ jobs:
 
 
           def lead_index(day):
-              """The lead moves by a random two or three places a day, never zero,
-              so no account leads twice running and there is no fixed cycle."""
+              """The lead moves two or three places a day, never zero: no account
+              leads twice running and there is no fixed cycle."""
               k = 0
               d = EPOCH
               while d <= day:
@@ -61,7 +64,7 @@ jobs:
 
 
           def orders_for(day):
-              """Three wave orders in which no account holds a position twice."""
+              """Three session orders in which no account holds a position twice."""
               rng = random.Random(h("plan-%s" % day))
               lead = ACCOUNTS[lead_index(day)]
               rest = [a for a in ACCOUNTS if a != lead]
@@ -83,33 +86,43 @@ jobs:
               waves = orders_for(day)
               rng = random.Random(h("jit-%s" % day))
               out = []
-              for wi, (hh, mm) in enumerate(WAVES):
-                  block = rng.randint(0, 20)
+              for wi, ((wh, wm), (eh, em)) in enumerate(WINDOWS):
+                  ws = datetime.datetime(now.year, now.month, now.day, wh, wm, tzinfo=CAIRO)
+                  we = datetime.datetime(now.year, now.month, now.day, eh, em, tzinfo=CAIRO)
+                  offsets = [30 * i * 60 + rng.randint(0, 600) for i in range(len(ACCOUNTS))]
+                  room = int((we - ws).total_seconds()) - (offsets[-1] + RUN_MIN * 60)
+                  lead_in = rng.randint(0, max(0, room))
                   rows = []
                   for i, acct in enumerate(waves[wi]):
-                      jitter = rng.randint(0, 600)
-                      start = datetime.datetime(now.year, now.month, now.day, hh, mm, tzinfo=CAIRO) \
-                          + datetime.timedelta(minutes=block + 30 * i, seconds=jitter)
+                      start = ws + datetime.timedelta(seconds=lead_in + offsets[i])
                       lo = rng.randint(121, 135)
                       hi = lo + rng.randint(5, 20)
                       rows.append((acct, start, i + 1, lo, hi))
-                  out.append(rows)
+                  out.append((rows, ws, we))
               return out
 
 
           plan = plan_for(now.date())
-          print("plan for %s (seeded from the date; lead never repeats two days running):"
+          print("plan for %s (seeded from the date; each session ends inside its window):"
                 % now.strftime("%Y-%m-%d"), flush=True)
-          for wi, rows in enumerate(plan, 1):
-              print("  wave %d: %s" % (wi, ", ".join(
-                  "%s %s (pos %d, pace %d-%d)" % (a, st.strftime("%H:%M"), p, lo, hi)
-                  for a, st, p, lo, hi in rows)), flush=True)
-          for acct, start, pos, lo, hi in plan[wave - 1]:
-              wait = (start - datetime.datetime.now(CAIRO)).total_seconds()
-              if wait < -600:
-                  print("%s: its %s start has passed by more than ten minutes; not dispatching"
-                        % (acct, start.strftime("%H:%M")), flush=True)
+          for wi, (rows, ws, we) in enumerate(plan, 1):
+              print("  session %d (%s-%s): %s" % (wi, ws.strftime("%H:%M"), we.strftime("%H:%M"),
+                    ", ".join("%s %s-%s (pos %d, pace %d-%d)" % (
+                        a, st.strftime("%H:%M"),
+                        (st + datetime.timedelta(minutes=RUN_MIN)).strftime("%H:%M"), p, lo, hi)
+                        for a, st, p, lo, hi in rows)), flush=True)
+          rows, ws, we = plan[wave - 1]
+          for acct, start, pos, lo, hi in rows:
+              now = datetime.datetime.now(CAIRO)
+              if now >= we - datetime.timedelta(minutes=RUN_MIN):
+                  print("%s: the window closes at %s, too late to start; not dispatching"
+                        % (acct, we.strftime("%H:%M")), flush=True)
                   continue
+              wait = (start - now).total_seconds()
+              if wait < -600:
+                  print("%s: its %s start has passed; dispatching now instead"
+                        % (acct, start.strftime("%H:%M")), flush=True)
+                  wait = 0
               if wait > 0:
                   print("waiting %.0f s for %s at %s" % (wait, acct, start.strftime("%H:%M")), flush=True)
                   time.sleep(wait)
