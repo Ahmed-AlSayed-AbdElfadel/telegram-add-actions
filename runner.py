@@ -241,7 +241,9 @@ def write_alert_file(account, alias, error, adds_before, cp, extra=""):
     matters, so it is written on the spot and committed by the stop step."""
     import json as _json
     payload = {
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        # Cairo, like every other time in this tool: a UTC stamp here read as
+        # "two hours late" by whoever looked at the file
+        "ts": datetime.now(CAIRO).strftime("%Y-%m-%dT%H:%M:%S%z"),
         "account": account,
         "target": alias,
         "error": str(error),
@@ -276,7 +278,7 @@ def write_checkpoint(st, account, alias=None, uid=None, half=None, note=""):
         "half": half,
         "per_channel": dict((st.get("added_by_day_channel") or {}).get(day, {}).get(account, {}) or {}),
         "account_today": int((st.get("added_by_day_account") or {}).get(day, {}).get(account, 0)),
-        "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "at": datetime.now(CAIRO).strftime("%Y-%m-%d %H:%M:%S"),
         "note": note,
     }
     save_state(st)
