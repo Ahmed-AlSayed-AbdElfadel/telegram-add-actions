@@ -57,6 +57,7 @@ jobs:
           SLOT_INPUT: ${{ inputs.account }}
           SLOT_CATCHUP: ${{ inputs.catch_up }}
           SKIP_ACCOUNTS: ${{ vars.SKIP_ACCOUNTS }}
+          ACCOUNTS_OFF: ${{ vars.ACCOUNTS_OFF }}
         run: |
           set -euo pipefail
           # one account per run, named by whoever dispatches it
@@ -67,12 +68,16 @@ jobs:
           esac
           echo "slot account: $A"
           echo "account=$A" >> "$GITHUB_OUTPUT"
-          DEC=$(python3 - "$A" "${SKIP_ACCOUNTS:-}" <<'PY'
+          DEC=$(python3 - "$A" "${SKIP_ACCOUNTS:-}" "${ACCOUNTS_OFF:-}" <<'PY'
           import datetime, sys, zoneinfo
-          acct, raw = sys.argv[1], sys.argv[2]
+          acct, raw, off = sys.argv[1], sys.argv[2], sys.argv[3]
           now = datetime.datetime.now(zoneinfo.ZoneInfo("Africa/Cairo"))
           today, hhmm = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
           skip = "0"
+          if acct in [x.strip() for x in off.split(",") if x.strip()]:
+              print("::notice::%s is off the rotation (ACCOUNTS_OFF)" % acct, file=sys.stderr)
+              print("1")
+              raise SystemExit(0)
           for entry in raw.split():
               parts = entry.split(":")
               if not parts or parts[0] != today:

@@ -28,6 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SKIP_ACCOUNTS: ${{ vars.SKIP_ACCOUNTS }}
+          ACCOUNTS_OFF: ${{ vars.ACCOUNTS_OFF }}
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
@@ -68,7 +69,12 @@ jobs:
               return any(lo <= t <= hi for t in runs(kind))
           
           
+          OFF = [x.strip() for x in (os.environ.get("ACCOUNTS_OFF") or "").split(",") if x.strip()]
+
+
           def skip_for(account, when):
+              if account in OFF:
+                  return True
               for entry in (os.environ.get("SKIP_ACCOUNTS") or "").split():
                   parts = entry.split(":")
                   if not parts or parts[0] != when.strftime("%Y-%m-%d"):
@@ -138,7 +144,7 @@ jobs:
               age = (now - when).total_seconds() / 60
               if age < 0 or age > 60:
                   continue
-              acct = "mohamed2" if skip_for("main", when) else "main"
+              acct = "all"
               if not has_run("harvest", when - datetime.timedelta(minutes=15),
                              when + datetime.timedelta(minutes=70)):
                   dispatch("harvest", {"account": acct})
