@@ -38,8 +38,11 @@ jobs:
           CAIRO = ZoneInfo("Africa/Cairo")
           REPO = os.environ["REPO"]
           TOKEN = os.environ["GH_TOKEN"]
-          ADD = [(12, 30, "main"), (13, 30, "ahmed2"), (14, 30, "mohamed2"), (15, 30, "mohamed3"),
-                 (18, 0, "main"), (19, 0, "ahmed2"), (20, 0, "mohamed2"), (21, 0, "mohamed3")]
+          # three slots per account, 45 minutes apart, so 50 a day is spread
+          # across the afternoon and evening instead of one burst
+          ADD = [(12, 30, "ahmed2"), (13, 15, "mohamed2"), (14, 0, "mohamed3"), (14, 45, "ahmed2"),
+                 (15, 30, "main"), (16, 15, "mohamed2"), (17, 0, "mohamed3"), (17, 45, "ahmed2"),
+                 (18, 30, "main"), (19, 15, "mohamed2"), (20, 0, "mohamed3"), (20, 45, "main")]
           HARVEST = [(2, 0), (4, 0), (6, 0), (8, 0), (10, 0)]
           WF = {"add": "telegram-add.yml", "harvest": "telegram-harvest.yml", "monitor": "telegram-monitor.yml"}
           
@@ -129,12 +132,12 @@ jobs:
           for h, m, acct in ADD:
               when = datetime.datetime(today.year, today.month, today.day, h, m, tzinfo=CAIRO)
               age = (now - when).total_seconds() / 60
-              if age < 0 or age > 60:
+              if age < 0 or age > 35:
                   continue
               if not skip_for(acct, when) and not has_run(
                       "add", when - datetime.timedelta(minutes=15), when + datetime.timedelta(minutes=70)):
                   dispatch("add", {"account": acct, "mode": "run", "passes": "1",
-                                   "catch_up": "1" if h >= 18 else "0"})
+                                   "catch_up": "1" if (h, m) in ((18, 30), (19, 15), (20, 0), (20, 45)) else "0"})
               if age >= 35 and not has_run("monitor", when + datetime.timedelta(minutes=30),
                                            when + datetime.timedelta(minutes=75)):
                   dispatch("monitor", {"mode": "tick"})
