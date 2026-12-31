@@ -28,13 +28,18 @@ on:
       catch_up:
         description: "1 = let each channel use its whole remaining day quota in this run"
         default: "0"
+      stagger:
+        description: "seconds to wait before starting, so the four accounts in a session do not move in lockstep"
+        default: "0"
 
 permissions:
   contents: write
   actions: write
 
 concurrency:
-  group: telegram-add-run
+  # one run per account at a time; different accounts run side by side, which is
+  # what lets all four work the same session a few minutes apart
+  group: telegram-add-run-${{ inputs.account }}
   cancel-in-progress: false
 
 jobs:
@@ -56,6 +61,7 @@ jobs:
         env:
           SLOT_INPUT: ${{ inputs.account }}
           SLOT_CATCHUP: ${{ inputs.catch_up }}
+          SLOT_STAGGER: ${{ inputs.stagger }}
           SKIP_ACCOUNTS: ${{ vars.SKIP_ACCOUNTS }}
           ACCOUNTS_OFF: ${{ vars.ACCOUNTS_OFF }}
         run: |
@@ -101,6 +107,12 @@ jobs:
           C="${SLOT_CATCHUP:-0}"
           case "$C" in 1|0) ;; *) echo "::error::catch_up must be 0 or 1"; exit 1 ;; esac
           echo "catch_up=$C" >> "$GITHUB_OUTPUT"
+          # a session runs all four accounts; each waits its own few minutes so
+          # they never move in lockstep
+          G="${SLOT_STAGGER:-0}"
+          case "$G" in ''|*[!0-9]*) echo "::error::stagger must be a number of seconds"; exit 1 ;; esac
+          if [ "$G" -gt 900 ]; then echo "::error::stagger must be 900 seconds or less"; exit 1; fi
+          echo "stagger=$G" >> "$GITHUB_OUTPUT"
 
       - name: check the mode
         id: mode
@@ -138,6 +150,12 @@ jobs:
       - name: Skip this slot today
         if: steps.slot.outputs.skip == '1'
         run: echo "::notice::this slot is skipped today by Ahmed's instruction"
+
+      - name: Wait the stagger
+        if: steps.slot.outputs.skip == '0' && steps.slot.outputs.stagger != '0'
+        run: |
+          echo "staggering ${{ steps.slot.outputs.stagger }} seconds so the four accounts do not move in lockstep"
+          sleep "${{ steps.slot.outputs.stagger }}"
 
       - name: Run adder (one account, stops at first warning)
         id: bot
