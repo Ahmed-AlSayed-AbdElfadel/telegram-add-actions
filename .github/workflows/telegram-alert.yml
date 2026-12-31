@@ -1,0 +1,65 @@
+# Sends one message to Ahmed's own Telegram, on its own: no run lock, so it
+# never waits behind an add session. Used for the sample alert and for a
+# one-off notice that must land now.
+name: telegram-alert
+
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "the message body; local_kit is added in front"
+        default: "رسالة تجربة - مفيش مشكلة حقيقية"
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install --disable-pip-version-check -r requirements.txt
+      - name: Write the settings from the repository secret
+        env:
+          SETTINGS_JSON: ${{ secrets.SETTINGS_JSON }}
+        run: printf '%s' "$SETTINGS_JSON" > settings.json
+      - name: Send it
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSION: ${{ secrets.TG_SESSION }}
+          TG_SESSIONS: ${{ secrets.TG_SESSIONS }}
+          TG_ACCOUNT: main
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ALERT_TEXT: ${{ inputs.text }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import asyncio, os
+          from telethon import TelegramClient
+          from telethon.sessions import StringSession
+          import json
+          s = json.load(open("settings.json", encoding="utf-8"))
+          chat = (s.get("run") or {}).get("alert_chat")
+          api_id = int(os.environ["TG_API_ID"])
+          api_hash = os.environ["TG_API_HASH"]
+          async def main():
+              c = TelegramClient(StringSession(os.environ["TG_SESSION"]), api_id, api_hash, flood_sleep_threshold=0)
+              await c.connect()
+              try:
+                  me = await c.get_me()
+                  target = "me" if str(me.id) == str(chat) else int(chat)
+                  text = "local_kit | " + os.environ.get("ALERT_TEXT", "").strip()
+                  await c.send_message(target, text)
+                  print("alert sent to", target)
+                  print("text:", text)
+              finally:
+                  await c.disconnect()
+          asyncio.run(main())
+          PY
