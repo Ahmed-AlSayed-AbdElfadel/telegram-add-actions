@@ -278,28 +278,47 @@ jobs:
           gh workflow disable telegram-add.yml || true
           gh workflow list --all | grep -i telegram-add || true
 
+      # Read-modify-write, not last-write-wins. A run used to commit its whole
+      # state and, when the push was rejected, pull with --autostash and push
+      # again - which quietly put its own older file back on top of the other
+      # run's. That is how mohamed3 came back on 31 Dec thinking it had 13 adds
+      # when it had 18. Now every attempt merges this run's state with whatever
+      # origin holds at that moment, so counters only move forward.
       - name: Save encrypted state back to the repository
         if: always()
+        env:
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
         run: |
           set -u
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           BRANCH="${GITHUB_REF_NAME:-main}"
-          git add state.enc
-          if git diff --cached --quiet; then
-            echo "state.enc unchanged"
-            exit 0
-          fi
-          git commit -m "state: encrypted update [skip ci]"
-          for attempt in 1 2 3; do
-            if git push origin "HEAD:${BRANCH}"; then
-              echo "state.enc pushed on attempt ${attempt}"
+          # the run's own state, kept aside: each attempt merges it with the
+          # newest file on origin rather than overwriting it
+          if [ -f state.enc ]; then cp state.enc /tmp/mine.enc; else : > /tmp/mine.enc; fi
+          for attempt in 1 2 3 4 5; do
+            git fetch -q origin "${BRANCH}" || true
+            if git show "origin/${BRANCH}:state.enc" > /tmp/remote.enc 2>/dev/null; then
+              python3 merge_state.py state.enc /tmp/mine.enc /tmp/remote.enc || {
+                echo "::error::state merge failed; not saving this run's state"
+                exit 1
+              }
+            else
+              cp /tmp/mine.enc state.enc
+            fi
+            git add state.enc
+            if git diff --cached --quiet; then
+              echo "state.enc already matches origin after the merge; nothing to save"
               exit 0
             fi
-            echo "push attempt ${attempt} failed; rebasing on origin/${BRANCH} and retrying"
-            git rebase --abort 2>/dev/null || true
-            git pull --rebase --autostash origin "${BRANCH}" || true
-            sleep $((attempt * 5))
+            git commit -q -m "state: encrypted update [skip ci]"
+            if git push origin "HEAD:${BRANCH}"; then
+              echo "state.enc pushed on attempt ${attempt} (read-modify-write merge)"
+              exit 0
+            fi
+            echo "push attempt ${attempt} rejected; re-reading origin and merging again"
+            git reset -q --hard "origin/${BRANCH}"
+            sleep $((attempt * 3))
           done
-          echo "::error::could not push state.enc to ${BRANCH} after 3 attempts; this run's state was not saved"
+          echo "::error::could not push state.enc to ${BRANCH} after 5 attempts; this run's state was not saved"
           exit 1
