@@ -1231,6 +1231,26 @@ async def run_live(settings):
     from telethon.tl.functions.channels import InviteToChannelRequest
     from telethon.tl.types import InputUser
 
+    # an account coming back slowly carries its own, smaller numbers: the
+    # override is applied here so every quota below already sees it
+    _ov = ((settings.get("run") or {}).get("account_overrides") or {})
+    _one = [a["name"] for a in load_accounts()]
+    if len(_one) == 1 and _ov.get(_one[0]):
+        o = _ov[_one[0]]
+        run_cfg = settings.setdefault("run", {})
+        if o.get("accounts_per_day"):
+            run_cfg["accounts_per_day"] = int(o["accounts_per_day"])
+        for t in settings.get("targets") or []:
+            per = (o.get("targets") or {}).get(t.get("key")) or {}
+            if per.get("per_day"):
+                t["per_day"] = int(per["per_day"])
+                t["morning"] = int(per["per_day"])
+                t["evening"] = int(per["per_day"])
+            if per.get("per_run_count"):
+                t["per_run_count"] = int(per["per_run_count"])
+        log(f"account override for {_one[0]}: "
+            + ", ".join(f"{t['key']} {t['per_run_count']}/run {t['per_day']}/day" for t in settings["targets"])
+            + f", ceiling {run_cfg.get('accounts_per_day')}")
     api_id = os.environ.get("TG_API_ID", "").strip()
     api_hash = os.environ.get("TG_API_HASH", "").strip()
     accounts_spec = load_accounts()

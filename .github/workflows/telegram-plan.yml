@@ -29,6 +29,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           WAVE: ${{ inputs.wave }}
+          WAVE1_ONLY: ${{ vars.ACCOUNTS_WAVE1_ONLY }}
         run: |
           python3 - <<'PY'
           import datetime, hashlib, itertools, json, os, random, time, urllib.request
@@ -112,7 +113,13 @@ jobs:
                         (st + datetime.timedelta(minutes=RUN_MIN)).strftime("%H:%M"), p, lo, hi)
                         for a, st, p, lo, hi in rows)), flush=True)
           rows, ws, we = plan[wave - 1]
+          # an account coming back slowly runs once a day, in the first session
+          only_first = [x.strip() for x in (os.environ.get("WAVE1_ONLY") or "").split(",") if x.strip()]
           for acct, start, pos, lo, hi in rows:
+              if wave > 1 and acct in only_first:
+                  print("%s: first session only while it comes back slowly; skipping session %d"
+                        % (acct, wave), flush=True)
+                  continue
               now = datetime.datetime.now(CAIRO)
               if now >= we - datetime.timedelta(minutes=RUN_MIN):
                   print("%s: the window closes at %s, too late to start; not dispatching"
