@@ -1697,7 +1697,7 @@ async def run_live(settings):
                                 f"that account is out for today")
                             log(f"OFF_ACCOUNT: {acc['name']}: {name} pattern, hashes not trusted")
                             await send_alert(acc["client"],
-                                f"وقف: {acc['name']} على {alias}\n"
+                                f"local_kit | وقف: {acc['name']} على {alias}\n"
                                 f"{name} {invalid_total} مرة في التشغيل، {invalid_streak} ورا بعض\n"
                                 f"اتضاف {cp.get('account_today')} النهاردة قبل الوقفة\n"
                                 f"الحالة محفوظة عند {cp.get('at')} - الهاشات مش موثوقة، محتاج تصفير", settings)
@@ -1719,7 +1719,7 @@ async def run_live(settings):
                 cp = write_checkpoint(st, acc["name"], alias, uid, half, note=name)
                 log(f"account {acc['name']}: {name} on target {alias}; that account is out for today")
                 await send_alert(acc["client"],
-                    f"وقف: {acc['name']} على {alias}\n"
+                    f"local_kit | وقف: {acc['name']} على {alias}\n"
                     f"{name}\n"
                     f"اتضاف {cp.get('account_today')} النهاردة قبل الوقفة\n"
                     f"الحالة محفوظة عند {cp.get('at')} - يرجع يكمّل من نفس المكان بعد ما تتصلح", settings)
