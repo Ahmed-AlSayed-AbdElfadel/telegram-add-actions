@@ -1,10 +1,21 @@
 {
-  "ts": null,
-  "account": null,
-  "target": null,
-  "error": null,
-  "added_before_stop": 0,
-  "state_saved_at": null,
-  "note": "placeholder: every stop overwrites this file",
+  "ts": "2026-12-31T15:07:28+0000",
+  "account": "mohamed3",
+  "target": "t1",
+  "error": "UserIdInvalidError 3 in the run, 3 in a row",
+  "added_before_stop": 13,
+  "state_saved_at": "2026-12-31 15:07:28",
+  "checkpoint": {
+    "account": "mohamed3",
+    "day": "2026-12-31",
+    "target": "t1",
+    "last_uid": "831097981",
+    "half": "evening",
+    "per_channel": {},
+    "account_today": 13,
+    "at": "2026-12-31 15:07:28",
+    "note": "UserIdInvalidError pattern"
+  },
+  "note": "hashes not trusted",
   "source": "telegram-add-actions"
 }
