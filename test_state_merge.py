@@ -37,9 +37,10 @@ def add_account(st, account, alias, n, day=DAY):
     st["added_by_day"][day] = int(st["added_by_day"].get(day, 0)) + n
     per_target = st.setdefault("added_by_day_target", {}).setdefault(day, {})
     per_target[alias] = int(per_target.get(alias, 0)) + n
-    per_acct = (st.setdefault("added_by_day_account", {})
-                  .setdefault(day, {}).setdefault(account, {}))
-    per_acct[alias] = int(per_acct.get(alias, 0)) + n
+    # the engine's own shape: day -> account -> total (int), and separately
+    # day -> account -> alias -> n
+    per_acct_day = st.setdefault("added_by_day_account", {}).setdefault(day, {})
+    per_acct_day[account] = int(per_acct_day.get(account, 0)) + n
     per_acct_target = (st.setdefault("added_by_day_account_target", {})
                          .setdefault(day, {}).setdefault(account, {}))
     per_acct_target[alias] = int(per_acct_target.get(alias, 0)) + n
@@ -74,13 +75,13 @@ def case_same_account():
         # old behaviour: whoever saves last wins
         save_last_write_wins(path, run_a)
         save_last_write_wins(path, run_b)
-        old = int(load_state(path)["added_by_day_account"][DAY]["mohamed3"]["t1"])
+        old = int(load_state(path)["added_by_day_account"][DAY]["mohamed3"])
 
         # new behaviour: the late run merges with what is on origin
         remote = os.path.join(d, "remote.enc")
         save_state(run_a, remote)                         # the 12:00 run pushed 18
         merged = save_read_modify_write(path, run_b, remote)
-        new = int(merged["added_by_day_account"][DAY]["mohamed3"]["t1"])
+        new = int(merged["added_by_day_account"][DAY]["mohamed3"])
 
         print("same account: old save left %d adds, read-modify-write left %d" % (old, new))
         assert old == 13, "the old path should lose the five adds (got %d)" % old
@@ -105,8 +106,8 @@ def case_two_accounts_one_channel():
         save_state(run_a, remote)
         merged = save_read_modify_write(path, run_b, remote)
 
-        main_n = int(merged["added_by_day_account"][DAY]["main"]["t1"])
-        mo2_n = int(merged["added_by_day_account"][DAY]["mohamed2"]["t1"])
+        main_n = int(merged["added_by_day_account"][DAY]["main"])
+        mo2_n = int(merged["added_by_day_account"][DAY]["mohamed2"])
         chan = int(merged["added_by_day_target"][DAY]["t1"])
         total = int(merged["added_by_day"][DAY])
         print("two accounts: main %d, mohamed2 %d, t1 %d, day %d" % (main_n, mo2_n, chan, total))

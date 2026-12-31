@@ -123,10 +123,15 @@ def merge(local, remote):
             for alias, n in aliases.items():
                 h[alias] = max(int(h.get(alias) or 0), n)
     for day, accts in (st.get("added_by_day_account") or {}).items():
-        # day -> account -> alias -> n: the day total is the sum of every account's
-        # every channel, so two accounts adding at once are both counted
-        total = sum(int(n or 0) for aliases in (accts or {}).values()
-                    for n in (aliases or {}).values())
+        # day -> account -> n (the engine's own shape), but tolerate the
+        # day -> account -> alias -> n shape too: the day total is the sum of
+        # every account, so two accounts adding at once are both counted
+        total = 0
+        for v in (accts or {}).values():
+            if isinstance(v, dict):
+                total += sum(int(n or 0) for n in v.values())
+            else:
+                total += int(v or 0)
         st["added_by_day"][day] = max(int(st["added_by_day"].get(day) or 0), total)
     cp_l = local.get("checkpoint") or {}
     cp_r = remote.get("checkpoint") or {}
