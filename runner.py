@@ -1500,6 +1500,8 @@ async def run_live(settings):
         no_hash = 0
 
         no_quota = 0
+        invalid_total = 0
+        invalid_streak = 0
         hashes = st.setdefault("hashes", {})
         log("hashes held: " + ", ".join(
             f"{a['name']} {len(hashes.get(a['name'], {}) or {})}" for a in accounts))
@@ -1620,6 +1622,26 @@ async def run_live(settings):
                     mark_not_entered(st, uid, "skip:" + name)
                     save_state(st)
                     log(f"target {alias}: person skipped ({name})")
+                    if name == "UserIdInvalidError":
+                        # an invalid id means the stored hash is not this
+                        # account's. Two in a row, or three in a run, is not bad
+                        # luck, it is a map we cannot trust: stop the account.
+                        invalid_total += 1
+                        invalid_streak += 1
+                        log(f"account {acc['name']}: invalid id {invalid_total} this run, "
+                            f"{invalid_streak} in a row, attempts {invite_attempts}, adds {added_run}")
+                        if invalid_streak >= 3 or invalid_total >= 4:
+                            acc["stopped"] = name
+                            stop_day[acc["name"]] = name
+                            save_state(st)
+                            log(f"account {acc['name']}: {name} pattern "
+                                f"({invalid_streak} in a row, {invalid_total} in the run); "
+                                f"that account is out for today")
+                            log(f"OFF_ACCOUNT: {acc['name']}: {name} pattern, hashes not trusted")
+                            if all(a["stopped"] or stop_day.get(a["name"]) for a in accounts):
+                                log(f"stop: warning-level error {name} pattern on target {alias}; run ended")
+                                return 3
+                            continue
                     continue
                 if name in TARGET_LEVEL_ERRORS:
                     remaining[alias] = 0
@@ -1639,6 +1661,7 @@ async def run_live(settings):
                     log(f"stop: warning-level error {name} on target {alias}; run ended")
                     return 3
                 continue
+            invalid_streak = 0
             mark_entered(st, uid, alias, half, account=acc["name"])
             save_state(st)
             added_run += 1
@@ -1652,9 +1675,16 @@ async def run_live(settings):
             log(f"target {alias}: added ok #{added_run} today {added_today(st)} "
                 f"({added_by_target[alias]} this {half}, {remaining[alias]} left)"
                 + (f" by {acc['name']}" if multi else ""))
+            # the storm signature: many more attempts than people added
+            if invite_attempts >= 6 and invite_attempts > 2 * max(added_run, 1):
+                log(f"stop: {invite_attempts} attempts for {added_run} adds is more than double; "
+                    f"run ended before it becomes a flood")
+                return 3
 
         log(f"skips this run: gender {skipped_gender}, activity {skipped_activity}, "
             f"held {held}, no hash {no_hash}, no quota {no_quota}")
+        log(f"attempts this run: {invite_attempts}, adds {added_run}, "
+            f"invalid ids {invalid_total}")
         for acc in accounts:
             log(f"account {acc['name']}: added {acc['added']}, "
                 f"today {int(acct_day.get(acc['name'], 0))}/{acct_cap}"

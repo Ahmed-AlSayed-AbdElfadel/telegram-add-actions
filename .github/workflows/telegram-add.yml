@@ -68,6 +68,7 @@ jobs:
           SLOT_STAGGER: ${{ inputs.stagger }}
           SKIP_ACCOUNTS: ${{ vars.SKIP_ACCOUNTS }}
           ACCOUNTS_OFF: ${{ vars.ACCOUNTS_OFF }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           # one account per run, named by whoever dispatches it
@@ -76,7 +77,25 @@ jobs:
             main|ahmed2|mohamed2|mohamed3|all) ;;
             *) echo "::error::unknown account name for this run"; exit 1 ;;
           esac
-          echo "slot account: $A"
+          # an account the tool rested by itself lives in a file in the repo,
+          # because the workflow token cannot write repository variables
+          OFF_FILE="$(python3 - <<'PY'
+          import base64, json, os, urllib.request
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+          tok = os.environ.get("GH_TOKEN", "")
+          try:
+              req = urllib.request.Request("https://api.github.com/repos/%s/contents/ACCOUNTS_OFF" % repo,
+                  headers={"Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  data = json.loads(r.read().decode())
+              text = base64.b64decode(data.get("content", "")).decode("utf-8", "replace")
+              print(" ".join(x.strip() for x in text.replace("\n", ",").split(",") if x.strip()))
+          except Exception:
+              print("")
+          PY
+          )"
+          export ACCOUNTS_OFF="${ACCOUNTS_OFF:-} ${OFF_FILE}"
+          echo "slot account: $A (off list: ${ACCOUNTS_OFF:-none})"
           echo "account=$A" >> "$GITHUB_OUTPUT"
           DEC=$(python3 - "$A" "${SKIP_ACCOUNTS:-}" "${ACCOUNTS_OFF:-}" <<'PY'
           import datetime, sys, zoneinfo
@@ -183,18 +202,19 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set +e
+          set -o pipefail
           if [ "${RUN_MODE:-run}" = "whoami" ]; then
-            python runner.py --settings settings.json --whoami
+            python runner.py --settings settings.json --whoami 2>&1 | tee /tmp/bot_out.txt
           elif [ "${RUN_MODE:-run}" = "hash-audit" ]; then
-            python runner.py --settings settings.json --hash-audit --sample 20
+            python runner.py --settings settings.json --hash-audit --sample 20 2>&1 | tee /tmp/bot_out.txt
           elif [ "${RUN_MODE:-run}" = "reset-hashes" ]; then
-            python runner.py --settings settings.json --reset-hashes "${TG_ACCOUNT:-}"
+            python runner.py --settings settings.json --reset-hashes "${TG_ACCOUNT:-}" 2>&1 | tee /tmp/bot_out.txt
           elif [ "${RUN_MODE:-run}" = "harvest" ]; then
-            python runner.py --settings settings.json --harvest --passes "${RUN_PASSES:-8}"
+            python runner.py --settings settings.json --harvest --passes "${RUN_PASSES:-8}" 2>&1 | tee /tmp/bot_out.txt
           elif [ "${RUN_MODE:-run}" = "tidy" ]; then
-            python tidy_sources.py
+            python tidy_sources.py 2>&1 | tee /tmp/bot_out.txt
           else
-            python runner.py --settings settings.json
+            python runner.py --settings settings.json 2>&1 | tee /tmp/bot_out.txt
           fi
           rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
@@ -211,6 +231,18 @@ jobs:
           # in the repository itself, which the dispatcher reads before re-enabling
           DAY="$(TZ=Africa/Cairo date +%F)"
           printf '%s: warning-level stop in run %s\n' "$DAY" "${GITHUB_RUN_ID:-?}" > STOP_AT
+          if [ -s /tmp/bot_out.txt ] && grep -q "^.*OFF_ACCOUNT:" /tmp/bot_out.txt; then
+            OFFNOW="$(grep -oE 'OFF_ACCOUNT: [a-z0-9]+:' /tmp/bot_out.txt | head -1 | awk '{print $2}' | tr -d ':')"
+            if [ -n "$OFFNOW" ]; then
+              printf '%s: %s\n' "$OFFNOW" "$DAY $(grep -m1 'OFF_ACCOUNT:' /tmp/bot_out.txt | cut -c1-140)" >> ACCOUNTS_OFF
+              git add ACCOUNTS_OFF
+              git -c user.name="instinct-bot" -c user.email="bot@users.noreply.github.com" \
+                  commit -m "rested $OFFNOW after a warning-level stop [skip ci]" || true
+              for attempt in 1 2 3; do
+                git push origin "HEAD:${GITHUB_REF_NAME:-main}" && break || sleep $((attempt * 3))
+              done || echo "::warning::could not push the ACCOUNTS_OFF marker"
+            fi
+          fi
           git add STOP_AT
           git -c user.name="instinct-bot" -c user.email="bot@users.noreply.github.com" \
               commit -m "stop: warning-level stop on $DAY [skip ci]" || true
