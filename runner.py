@@ -1896,6 +1896,54 @@ def check_settings(settings):
 
 
 # ---------------------------------------------------------------- harvest
+async def run_hash_audit(settings, sample=20):
+    """Check that each account's stored access hashes still resolve for it.
+
+    An access hash belongs to the account that fetched it. If a map was ever
+    filled from another account's data the invites fail with UserIdInvalidError
+    while everything else looks healthy, so this resolves a small sample per
+    account and says how many are still good."""
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+    from telethon.tl.types import InputUser
+
+    api_id = os.environ.get("TG_API_ID", "").strip()
+    api_hash = os.environ.get("TG_API_HASH", "").strip()
+    specs = load_accounts()
+    if not api_id.isdigit() or not api_hash or not specs:
+        log("stop: TG_API_ID / TG_API_HASH / account missing in env secrets")
+        return 2
+    st = load_state()
+    hashes = st.get("hashes") or {}
+    for acc in specs:
+        held = hashes.get(acc["name"]) or {}
+        uids = list(held)[:max(1, sample)]
+        if not uids:
+            log(f"hash audit: {acc['name']} holds 0; nothing to check")
+            continue
+        client = TelegramClient(StringSession(acc["session"]), int(api_id), api_hash,
+                                flood_sleep_threshold=0)
+        await client.connect()
+        ok = bad = 0
+        try:
+            if not await client.is_user_authorized():
+                log(f"hash audit: {acc['name']} session is not authorized")
+                continue
+            for uid in uids:
+                try:
+                    got = await client.get_users(InputUser(int(uid), held[uid]))
+                    ok += 1 if got else 0
+                except Exception:
+                    bad += 1
+                await asyncio.sleep(1.0)
+        finally:
+            await client.disconnect()
+        share = int(round(100.0 * bad / max(1, len(uids))))
+        log(f"hash audit: {acc['name']} holds {len(held)}, sampled {len(uids)}, "
+            f"resolved {ok}, invalid {bad} ({share}% of the sample)")
+    return 0
+
+
 async def run_harvest(settings, passes=8):
     """Deep harvest only: read every source as far as it goes, pass after pass,
     until a pass adds nobody new or the time budget runs out. No invites, no
@@ -1997,6 +2045,9 @@ def main():
     ap.add_argument("--check-settings", action="store_true", help="validate settings only, no Telegram")
     ap.add_argument("--harvest", action="store_true", help="scan the sources only: grow the pool, invite nobody")
     ap.add_argument("--passes", type=int, default=8, help="how many harvest passes to try (default 8)")
+    ap.add_argument("--hash-audit", action="store_true",
+                    help="resolve a small sample of each account's stored hashes to find stale ones")
+    ap.add_argument("--sample", type=int, default=20, help="how many hashes to test per account")
     ap.add_argument("--reset-hashes", metavar="ACCOUNT", default="",
                     help="forget every access hash stored for one account, so the next harvest "
                          "replaces them with hashes that account resolved itself")
@@ -2016,6 +2067,8 @@ def main():
         for e in errs:
             print(f"SETTINGS ERROR: {e}")
         return 1
+    if args.hash_audit:
+        return asyncio.run(run_hash_audit(settings, args.sample))
     if args.reset_hashes:
         name = args.reset_hashes.strip()
         st = load_state()

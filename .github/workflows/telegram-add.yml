@@ -111,7 +111,7 @@ jobs:
           set -euo pipefail
           M="${SLOT_MODE:-run}"
           case "$M" in
-            run|harvest|tidy|reset-hashes) ;;
+            run|harvest|tidy|reset-hashes|hash-audit) ;;
             *) echo "::error::unknown mode"; exit 1 ;;
           esac
           P="${SLOT_PASSES:-8}"
@@ -159,7 +159,9 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set +e
-          if [ "${RUN_MODE:-run}" = "reset-hashes" ]; then
+          if [ "${RUN_MODE:-run}" = "hash-audit" ]; then
+            python runner.py --settings settings.json --hash-audit --sample 20
+          elif [ "${RUN_MODE:-run}" = "reset-hashes" ]; then
             python runner.py --settings settings.json --reset-hashes "${TG_ACCOUNT:-}"
           elif [ "${RUN_MODE:-run}" = "harvest" ]; then
             python runner.py --settings settings.json --harvest --passes "${RUN_PASSES:-8}"
