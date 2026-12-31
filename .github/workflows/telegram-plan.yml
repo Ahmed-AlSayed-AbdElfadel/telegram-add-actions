@@ -31,7 +31,7 @@ jobs:
           WAVE: ${{ inputs.wave }}
         run: |
           python3 - <<'PY'
-          import datetime, hashlib, json, os, random, subprocess, time, urllib.request
+          import datetime, hashlib, json, os, random, time, urllib.request
           from zoneinfo import ZoneInfo
 
           CAIRO = ZoneInfo("Africa/Cairo")
@@ -45,29 +45,40 @@ jobs:
           day = now.strftime("%Y-%m-%d")
 
 
+          def order_for(day):
+              """Wave 1's order: the lead rotates with the calendar, so two days
+              never share a lead, and the other three shuffle from the date."""
+              d = datetime.date.fromisoformat(day)
+              lead = ACCOUNTS[d.toordinal() % len(ACCOUNTS)]
+              rest = [a for a in ACCOUNTS if a != lead]
+              random.Random(int(hashlib.sha256(("plan-%s" % day).encode()).hexdigest(), 16)).shuffle(rest)
+              return [lead] + rest
+
+
           def plan_for(day):
+              """Each wave is a rotation of the same order, so an account never
+              holds the same position twice in a day."""
+              base = order_for(day)
+              rng = random.Random(int(hashlib.sha256(("jit-%s" % day).encode()).hexdigest(), 16))
+              jitter = {a: [rng.randint(0, 600) for _ in WAVES] for a in ACCOUNTS}
               out = []
               for wi, (h, m) in enumerate(WAVES):
-                  rng = random.Random(int(hashlib.sha256(
-                      ("plan-%s-%d" % (day, wi)).encode()).hexdigest(), 16))
-                  order = list(ACCOUNTS)
-                  rng.shuffle(order)
+                  order = base[wi % len(base):] + base[:wi % len(base)]
                   rows = []
                   for i, acct in enumerate(order):
-                      jitter = rng.randint(0, 600)
                       start = datetime.datetime(now.year, now.month, now.day, h, m, tzinfo=CAIRO) \
-                          + datetime.timedelta(minutes=30 * i, seconds=jitter)
-                      rows.append((acct, start))
+                          + datetime.timedelta(minutes=30 * i, seconds=jitter[acct][wi])
+                      rows.append((acct, start, i + 1))
                   out.append(rows)
               return out
 
 
           plan = plan_for(day)
-          print("plan for %s (seeded from the date, so it can be rebuilt):" % day, flush=True)
+          print("plan for %s (lead rotates with the date, positions rotate inside the day):" % day, flush=True)
           for wi, rows in enumerate(plan, 1):
               print("  wave %d: %s" % (wi, ", ".join(
-                  "%s %s" % (a, s.strftime("%H:%M")) for a, s in rows)), flush=True)
-          for acct, start in plan[wave - 1]:
+                  "%s %s (pos %d)" % (a, st.strftime("%H:%M"), p) for a, st, p in rows)), flush=True)
+          for acct, start, pos in plan[wave - 1]:
               wait = (start - datetime.datetime.now(CAIRO)).total_seconds()
               if wait < -600:
                   print("%s: its %s start has passed by more than ten minutes; not dispatching"
