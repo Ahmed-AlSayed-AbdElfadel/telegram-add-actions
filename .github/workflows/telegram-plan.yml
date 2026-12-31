@@ -127,7 +127,7 @@ jobs:
                   print("waiting %.0f s for %s at %s" % (wait, acct, start.strftime("%H:%M")), flush=True)
                   time.sleep(wait)
               payload = {"ref": "main", "inputs": {"account": acct, "mode": "run", "passes": "1",
-                                                   "catch_up": "1" if wave == 3 else "0",
+                                                   "catch_up": "0",
                                                    "stagger": "0",
                                                    "pace_min": str(lo), "pace_max": str(hi)}}
               req = urllib.request.Request(
