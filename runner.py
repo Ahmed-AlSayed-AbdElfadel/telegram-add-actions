@@ -1897,6 +1897,34 @@ def check_settings(settings):
 
 
 # ---------------------------------------------------------------- harvest
+async def run_whoami(settings):
+    """Print the Telegram identity behind each configured account: label, id and
+    phone, so a label can be matched to a number without guessing."""
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+
+    api_id = os.environ.get("TG_API_ID", "").strip()
+    api_hash = os.environ.get("TG_API_HASH", "").strip()
+    specs = load_accounts()
+    if not api_id.isdigit() or not api_hash or not specs:
+        log("stop: TG_API_ID / TG_API_HASH / account missing in env secrets")
+        return 2
+    for acc in specs:
+        client = TelegramClient(StringSession(acc["session"]), int(api_id), api_hash,
+                                flood_sleep_threshold=0)
+        await client.connect()
+        try:
+            if not await client.is_user_authorized():
+                log(f"account {acc['name']}: session is not authorized")
+                continue
+            me = await client.get_me()
+            log(f"account {acc['name']}: id {me.id}, phone +{me.phone or '?'}, "
+                f"name {getattr(me, 'first_name', '') or ''} {getattr(me, 'last_name', '') or ''}".rstrip())
+        finally:
+            await client.disconnect()
+    return 0
+
+
 async def run_hash_audit(settings, sample=20):
     """Check that each account's stored access hashes still resolve for it.
 
@@ -2051,6 +2079,8 @@ def main():
     ap.add_argument("--check-settings", action="store_true", help="validate settings only, no Telegram")
     ap.add_argument("--harvest", action="store_true", help="scan the sources only: grow the pool, invite nobody")
     ap.add_argument("--passes", type=int, default=8, help="how many harvest passes to try (default 8)")
+    ap.add_argument("--whoami", action="store_true",
+                    help="print the id, phone and name behind each configured account")
     ap.add_argument("--hash-audit", action="store_true",
                     help="resolve a small sample of each account's stored hashes to find stale ones")
     ap.add_argument("--sample", type=int, default=20, help="how many hashes to test per account")
@@ -2073,6 +2103,8 @@ def main():
         for e in errs:
             print(f"SETTINGS ERROR: {e}")
         return 1
+    if args.whoami:
+        return asyncio.run(run_whoami(settings))
     if args.hash_audit:
         return asyncio.run(run_hash_audit(settings, args.sample))
     if args.reset_hashes:
