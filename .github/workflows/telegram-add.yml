@@ -146,7 +146,7 @@ jobs:
           set -euo pipefail
           M="${SLOT_MODE:-run}"
           case "$M" in
-            run|harvest|tidy|reset-hashes|hash-audit|whoami) ;;
+            run|harvest|tidy|reset-hashes|hash-audit|whoami|test-alert) ;;
             *) echo "::error::unknown mode"; exit 1 ;;
           esac
           P="${SLOT_PASSES:-8}"
@@ -200,10 +200,13 @@ jobs:
           RUN_PACE_MAX: ${{ inputs.pace_max }}
           STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MONITOR_CHAT: ${{ secrets.MONITOR_CHAT }}
         run: |
           set +e
           set -o pipefail
-          if [ "${RUN_MODE:-run}" = "whoami" ]; then
+          if [ "${RUN_MODE:-run}" = "test-alert" ]; then
+            python runner.py --settings settings.json --test-alert 2>&1 | tee /tmp/bot_out.txt
+          elif [ "${RUN_MODE:-run}" = "whoami" ]; then
             python runner.py --settings settings.json --whoami 2>&1 | tee /tmp/bot_out.txt
           elif [ "${RUN_MODE:-run}" = "hash-audit" ]; then
             python runner.py --settings settings.json --hash-audit --sample 20 2>&1 | tee /tmp/bot_out.txt

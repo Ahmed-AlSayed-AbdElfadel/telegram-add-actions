@@ -234,6 +234,55 @@ def targets_present(st, uid):
     return set(rec.get("groups") or [])
 
 
+def write_checkpoint(st, account, alias=None, uid=None, half=None, note=""):
+    """Where this account stopped, written after every add and on every stop.
+
+    Small enough to write every time, and enough to resume from: who, where,
+    today's counts per channel, the last person attempted and when."""
+    day = cairo_today()
+    st["checkpoint"] = {
+        "account": account,
+        "day": day,
+        "target": alias,
+        "last_uid": str(uid) if uid is not None else None,
+        "half": half,
+        "per_channel": dict((st.get("added_by_day_channel") or {}).get(day, {}).get(account, {}) or {}),
+        "account_today": int((st.get("added_by_day_account") or {}).get(day, {}).get(account, 0)),
+        "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "note": note,
+    }
+    save_state(st)
+    return st["checkpoint"]
+
+
+def resume_note(st, account):
+    """Say out loud where a previous run stopped, so a resume is auditable."""
+    cp = (st.get("checkpoint") or {})
+    if not cp or cp.get("day") != cairo_today() or cp.get("account") != account:
+        return None
+    log(f"resuming {account} from the checkpoint: stopped at {cp.get('at')} on target "
+        f"{cp.get('target')} after {cp.get('account_today')} adds today "
+        f"({cp.get('note') or 'no note'})")
+    return cp
+
+
+async def send_alert(client, text):
+    """One short message to Ahmed's monitoring group when a run stops.
+
+    Never let a failed alert hide the stop itself."""
+    chat = (os.environ.get("MONITOR_CHAT") or "").strip()
+    if not chat or client is None:
+        log("alert: no MONITOR_CHAT set, so the stop was only logged")
+        return False
+    try:
+        await client.send_message(int(chat), text)
+        log("alert: sent to the monitoring group")
+        return True
+    except Exception as e:
+        log(f"alert: could not send ({type(e).__name__}); the stop is still in the log")
+        return False
+
+
 def mark_entered(st, uid, target_alias, half=None, account=None):
     uid = str(uid)
     rec = st["entered"].get(uid)
@@ -1506,6 +1555,8 @@ async def run_live(settings):
         log("hashes held: " + ", ".join(
             f"{a['name']} {len(hashes.get(a['name'], {}) or {})}" for a in accounts))
         acct_day = st.setdefault("added_by_day_account", {}).setdefault(cairo_today(), {})
+        for _acc in accounts:
+            resume_note(st, _acc["name"])
         stop_day = st.setdefault("account_stop", {}).setdefault(cairo_today(), {})
         acct_cap = int((settings.get("run") or {}).get("accounts_per_day", 20))
         multi = len(accounts) > 1
@@ -1633,11 +1684,16 @@ async def run_live(settings):
                         if invalid_streak >= 3 or invalid_total >= 4:
                             acc["stopped"] = name
                             stop_day[acc["name"]] = name
-                            save_state(st)
+                            cp = write_checkpoint(st, acc["name"], alias, uid, half, note=name + " pattern")
                             log(f"account {acc['name']}: {name} pattern "
                                 f"({invalid_streak} in a row, {invalid_total} in the run); "
                                 f"that account is out for today")
                             log(f"OFF_ACCOUNT: {acc['name']}: {name} pattern, hashes not trusted")
+                            await send_alert(acc["client"],
+                                f"وقف: {acc['name']} على {alias}\n"
+                                f"{name} {invalid_total} مرة في التشغيل، {invalid_streak} ورا بعض\n"
+                                f"اتضاف {cp.get('account_today')} النهاردة قبل الوقفة\n"
+                                f"الحالة محفوظة عند {cp.get('at')} - الهاشات مش موثوقة، محتاج تصفير")
                             if all(a["stopped"] or stop_day.get(a["name"]) for a in accounts):
                                 log(f"stop: warning-level error {name} pattern on target {alias}; run ended")
                                 return 3
@@ -1653,8 +1709,13 @@ async def run_live(settings):
                 # A flood or a warning belongs to the account that hit it.
                 acc["stopped"] = name
                 stop_day[acc["name"]] = name
-                save_state(st)
+                cp = write_checkpoint(st, acc["name"], alias, uid, half, note=name)
                 log(f"account {acc['name']}: {name} on target {alias}; that account is out for today")
+                await send_alert(acc["client"],
+                    f"وقف: {acc['name']} على {alias}\n"
+                    f"{name}\n"
+                    f"اتضاف {cp.get('account_today')} النهاردة قبل الوقفة\n"
+                    f"الحالة محفوظة عند {cp.get('at')} - يرجع يكمّل من نفس المكان بعد ما تتصلح")
                 if all(a["stopped"] or stop_day.get(a["name"]) for a in accounts):
                     mark_not_entered(st, uid, "stop:" + name)
                     save_state(st)
@@ -1663,7 +1724,9 @@ async def run_live(settings):
                 continue
             invalid_streak = 0
             mark_entered(st, uid, alias, half, account=acc["name"])
-            save_state(st)
+            ch_day = st.setdefault("added_by_day_channel", {}).setdefault(cairo_today(), {})
+            ch_day.setdefault(acc["name"], {})[alias] = int(ch_day.setdefault(acc["name"], {}).get(alias, 0)) + 1
+            write_checkpoint(st, acc["name"], alias, uid, half, note="added")
             added_run += 1
             acc["added"] += 1
             acct_day[acc["name"]] = int(acct_day.get(acc["name"], 0)) + 1
@@ -1947,6 +2010,34 @@ def check_settings(settings):
 
 
 # ---------------------------------------------------------------- harvest
+async def run_test_alert(settings):
+    """Send Ahmed one sample stop alert, so he sees the shape before it is real."""
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+
+    api_id = os.environ.get("TG_API_ID", "").strip()
+    api_hash = os.environ.get("TG_API_HASH", "").strip()
+    specs = load_accounts()
+    if not api_id.isdigit() or not api_hash or not specs:
+        log("stop: TG_API_ID / TG_API_HASH / account missing in env secrets")
+        return 2
+    acc = specs[0]
+    client = TelegramClient(StringSession(acc["session"]), int(api_id), api_hash,
+                            flood_sleep_threshold=0)
+    await client.connect()
+    try:
+        ok = await send_alert(client,
+            "دي رسالة تجربة - مش حصل مشكلة حقيقية\n"
+            f"لو حصلت: حساب {acc['name']} على t3\n"
+            "PeerFloodError\n"
+            "اتضاف 7 النهاردة قبل الوقفة\n"
+            "الحالة محفوظة عند 11:52 - يرجع يكمّل من نفس المكان بعد ما تتصلح")
+        log(f"test alert: {'sent' if ok else 'not sent'}")
+    finally:
+        await client.disconnect()
+    return 0
+
+
 async def run_whoami(settings):
     """Print the Telegram identity behind each configured account: label, id and
     phone, so a label can be matched to a number without guessing."""
@@ -2129,6 +2220,8 @@ def main():
     ap.add_argument("--check-settings", action="store_true", help="validate settings only, no Telegram")
     ap.add_argument("--harvest", action="store_true", help="scan the sources only: grow the pool, invite nobody")
     ap.add_argument("--passes", type=int, default=8, help="how many harvest passes to try (default 8)")
+    ap.add_argument("--test-alert", action="store_true",
+                    help="send one sample stop alert to the monitoring group")
     ap.add_argument("--whoami", action="store_true",
                     help="print the id, phone and name behind each configured account")
     ap.add_argument("--hash-audit", action="store_true",
@@ -2153,6 +2246,8 @@ def main():
         for e in errs:
             print(f"SETTINGS ERROR: {e}")
         return 1
+    if args.test_alert:
+        return asyncio.run(run_test_alert(settings))
     if args.whoami:
         return asyncio.run(run_whoami(settings))
     if args.hash_audit:
