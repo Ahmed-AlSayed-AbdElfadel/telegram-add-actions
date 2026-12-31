@@ -40,9 +40,8 @@ jobs:
           TOKEN = os.environ["GH_TOKEN"]
           # three slots per account, 45 minutes apart, so 50 a day is spread
           # across the afternoon and evening instead of one burst
-          # five sessions a day; in each one all four accounts run, staggered a
-          # few minutes apart, ten adds each, so every account reaches 50
-          SESSIONS = [(16, 0), (17, 30), (19, 0), (20, 30), (22, 0)]
+          ADD = [(12, 30, "main"), (13, 30, "ahmed2"), (14, 30, "mohamed2"), (15, 30, "mohamed3"),
+                 (18, 0, "main"), (19, 0, "ahmed2"), (20, 0, "mohamed2"), (21, 0, "mohamed3")]
           HARVEST = [(2, 0), (4, 0), (6, 0), (8, 0), (10, 0)]
           WF = {"add": "telegram-add.yml", "harvest": "telegram-harvest.yml", "monitor": "telegram-monitor.yml"}
           
@@ -129,21 +128,16 @@ jobs:
           today = now.date()
           print("driver at", now.strftime("%Y-%m-%d %H:%M"), flush=True)
           
-          for h, m in SESSIONS:
+          for h, m, acct in ADD:
               when = datetime.datetime(today.year, today.month, today.day, h, m, tzinfo=CAIRO)
               age = (now - when).total_seconds() / 60
-              if age < 0 or age > 35:
+              if age < 0 or age > 60:
                   continue
-              if has_run("add", when - datetime.timedelta(minutes=5), when + datetime.timedelta(minutes=40)):
-                  continue
-              # one session: all four accounts, each a few minutes after the last
-              for i, acct in enumerate(("main", "ahmed2", "mohamed2", "mohamed3")):
-                  if skip_for(acct, when):
-                      continue
+              if not skip_for(acct, when) and not has_run(
+                      "add", when - datetime.timedelta(minutes=15), when + datetime.timedelta(minutes=70)):
                   dispatch("add", {"account": acct, "mode": "run", "passes": "1",
-                                   "catch_up": "1" if (h, m) == (22, 0) else "0",
-                                   "stagger": str(i * 240)})
-              if age >= 30 and not has_run("monitor", when + datetime.timedelta(minutes=30),
+                                   "catch_up": "1" if h >= 18 else "0"})
+              if age >= 35 and not has_run("monitor", when + datetime.timedelta(minutes=30),
                                            when + datetime.timedelta(minutes=75)):
                   dispatch("monitor", {"mode": "tick"})
 
