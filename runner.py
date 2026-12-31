@@ -234,6 +234,31 @@ def targets_present(st, uid):
     return set(rec.get("groups") or [])
 
 
+async def map_healthy(client, held, sample=3):
+    """Is this account's own hash map still good?
+
+    One failed invite cannot tell a deleted person from a bad hash: Telegram
+    answers the same way for both. A few hashes the account already holds can:
+    if they still resolve, the map is fine and the invalid id was the person."""
+    from telethon.tl.functions.users import GetUsersRequest
+    from telethon.tl.types import InputUser as _InputUser
+    uids = list((held or {}).keys())[:max(1, sample)]
+    if not uids:
+        return False
+    for uid in uids:
+        try:
+            got = await client(GetUsersRequest([_InputUser(int(uid), int(held[uid]))]))
+        except Exception:
+            continue
+        try:
+            if got and getattr(got[0], "id", None):
+                return True
+        except Exception:
+            if got:
+                return True
+    return False
+
+
 def write_alert_file(account, alias, error, adds_before, cp, extra=""):
     """The alert, as a file in the repository, at a fixed path.
 
@@ -1711,9 +1736,20 @@ async def run_live(settings):
                     save_state(st)
                     log(f"target {alias}: person skipped ({name})")
                     if name == "UserIdInvalidError":
-                        # an invalid id means the stored hash is not this
-                        # account's. Two in a row, or three in a run, is not bad
-                        # luck, it is a map we cannot trust: stop the account.
+                        # Before blaming the account, check its map: if hashes it
+                        # already holds still resolve, the invalid id was the
+                        # person (deleted or closed to invites), not our data.
+                        if not acc.get("map_checked"):
+                            acc["map_checked"] = True
+                            acc["map_ok"] = await map_healthy(acc["client"], hashes.get(acc["name"]))
+                            log(f"account {acc['name']}: hash map check after an invalid id -> "
+                                f"{'healthy' if acc['map_ok'] else 'not healthy'}")
+                        if acc.get("map_ok"):
+                            mark_not_entered(st, uid, "skip:gone")
+                            save_state(st)
+                            log(f"target {alias}: uid {uid} is gone or closed to invites; "
+                                f"marked, not counted against {acc['name']}")
+                            continue
                         invalid_total += 1
                         invalid_streak += 1
                         log(f"account {acc['name']}: invalid id {invalid_total} this run, "
@@ -2025,6 +2061,22 @@ def selftest():
             assert 40 <= _d <= 70
         assert invite_delay({"interval_sec": 10}) == 10.0
         assert validate_settings({"targets": [{"channel_id": "@x", "per_run_count": 1, "interval_min_sec": 70, "interval_max_sec": 40}]})
+        # one failed invite cannot tell a deleted person from a bad hash, so the
+        # guard checks the account's own map first
+        class _LiveClient:
+            async def __call__(self, request):
+                class _U:
+                    id = 7
+                return [_U()]
+
+        class _DeadClient:
+            async def __call__(self, request):
+                raise ValueError("no user has id 1")
+
+        held = {"1": 111, "2": 222, "3": 333}
+        assert asyncio.run(map_healthy(_LiveClient(), held)) is True
+        assert asyncio.run(map_healthy(_DeadClient(), held)) is False
+        assert asyncio.run(map_healthy(_LiveClient(), {})) is False
         errs = validate_settings({"targets": [{"channel_id": "", "per_run_count": 0}]})
         assert errs, "invalid settings must be rejected"
         assert not validate_settings(settings)
