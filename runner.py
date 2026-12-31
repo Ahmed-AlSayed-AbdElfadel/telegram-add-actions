@@ -1930,13 +1930,18 @@ async def run_hash_audit(settings, sample=20):
             if not await client.is_user_authorized():
                 log(f"hash audit: {acc['name']} session is not authorized")
                 continue
+            first_err = ""
             for uid in uids:
                 try:
-                    got = await client.get_users(InputUser(int(uid), held[uid]))
+                    got = await client.get_users(InputUser(int(uid), int(held[uid])))
                     ok += 1 if got else 0
-                except Exception:
+                except Exception as e:
                     bad += 1
+                    if not first_err:
+                        first_err = f"{type(e).__name__}: {str(e)[:120]}"
                 await asyncio.sleep(1.0)
+            if bad and first_err:
+                log(f"hash audit: {acc['name']} first failure was {first_err}")
         finally:
             await client.disconnect()
         share = int(round(100.0 * bad / max(1, len(uids))))
