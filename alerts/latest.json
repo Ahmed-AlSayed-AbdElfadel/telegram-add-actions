@@ -1,25 +1,25 @@
 {
-  "ts": "2027-01-01T10:50:54+0200",
-  "account": "mohamed3",
-  "target": "t3",
-  "error": "9 attempts for 3 adds",
-  "added_before_stop": 3,
-  "state_saved_at": "2027-01-01 10:50:54",
+  "ts": "2027-01-01T20:32:58+0200",
+  "account": "mohamed2",
+  "target": "t2",
+  "error": "PeerFloodError",
+  "added_before_stop": 19,
+  "state_saved_at": "2027-01-01 20:32:58",
   "checkpoint": {
-    "account": "mohamed3",
+    "account": "mohamed2",
     "day": "2027-01-01",
-    "target": "t3",
-    "last_uid": "915722651",
-    "half": "morning",
+    "target": "t2",
+    "last_uid": "978182557",
+    "half": "evening",
     "per_channel": {
-      "t2": 1,
-      "t1": 1,
-      "t3": 1
+      "t3": 7,
+      "t2": 6,
+      "t1": 6
     },
-    "account_today": 3,
-    "at": "2027-01-01 10:50:54",
-    "note": "attempt ratio"
+    "account_today": 19,
+    "at": "2027-01-01 20:32:58",
+    "note": "PeerFloodError"
   },
-  "note": "attempt/add ratio above double",
+  "note": "",
   "source": "telegram-add-actions"
 }
