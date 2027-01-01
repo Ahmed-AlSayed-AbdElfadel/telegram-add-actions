@@ -1751,6 +1751,10 @@ async def run_live(settings):
                         if acc.get("map_ok"):
                             mark_not_entered(st, uid, "skip:gone")
                             save_state(st)
+                            if not attempt_counts_against_account(name, True):
+                                # the person is gone; do not let it count as an
+                                # attempt against the account as well
+                                invite_attempts = max(0, invite_attempts - 1)
                             log(f"target {alias}: uid {uid} is gone or closed to invites; "
                                 f"marked, not counted against {acc['name']}")
                             continue
@@ -1821,7 +1825,7 @@ async def run_live(settings):
                 f"({added_by_target[alias]} this {half}, {remaining[alias]} left)"
                 + (f" by {acc['name']}" if multi else ""))
             # the storm signature: many more attempts than people added
-            if invite_attempts >= 6 and invite_attempts > 2 * max(added_run, 1):
+            if attempts_over_budget(invite_attempts, added_run):
                 log(f"stop: {invite_attempts} attempts for {added_run} adds is more than double; "
                     f"run ended before it becomes a flood")
                 cp = write_checkpoint(st, acc["name"], alias, uid, half, note="attempt ratio")
@@ -2220,6 +2224,26 @@ async def run_hash_audit(settings, sample=20):
         log(f"hash audit: {acc['name']} holds {len(held)}, sampled {len(uids)}, "
             f"resolved {ok}, invalid {bad} ({share}% of the sample)")
     return 0
+
+
+def attempt_counts_against_account(error_name, map_ok):
+    """Whether a failed invite says anything about the account.
+
+    A candidate the invalid-id guard has already marked dead (the account's own
+    hashes still resolve, so the id was the person) is the pool's problem, not
+    the account's. Counting it as an attempt made two guards punish the same
+    event twice: on 1 Jan that stopped a healthy mohamed3 after 3 adds because
+    six draws were deleted accounts.
+    """
+    if error_name == "UserIdInvalidError" and map_ok:
+        return False
+    return True
+
+
+def attempts_over_budget(attempts, adds):
+    """The storm signature: many more attempts than people added. Unchanged for
+    failures that are the account's own (flood, restriction, privacy, errors)."""
+    return attempts >= 6 and attempts > 2 * max(adds, 1)
 
 
 def harvest_plan(names, total):
