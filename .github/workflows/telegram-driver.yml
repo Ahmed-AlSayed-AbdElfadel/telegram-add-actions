@@ -43,7 +43,11 @@ jobs:
           # three session windows; the order, the minutes inside each one and the
           # pace come from telegram-plan.yml, seeded from the date
           WAVES = [(10, 0), (15, 0), (20, 0)]
-          HARVEST = [(2, 0), (4, 0), (6, 0), (8, 0), (10, 0)]
+          # One harvest slot, 02:00, when no add session can be running. The
+          # daytime harvest slots were removed on 1 Jan: the harvest and the add
+          # runs share one concurrency lock, so a harvest inside a session delays
+          # the adds, and the sources have plateaued anyway.
+          HARVEST = [(2, 0)]
           WF = {"add": "telegram-add.yml", "harvest": "telegram-harvest.yml", "monitor": "telegram-monitor.yml",
                 "plan": "telegram-plan.yml"}
           
