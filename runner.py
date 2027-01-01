@@ -945,6 +945,23 @@ def all_sources(settings):
     return out
 
 
+def harvest_skipped(ref, skip):
+    """Whether a configured source is on the harvest skip list.
+
+    Tokens are matched on the digits of the id, so 1255287603, -1255287603 and
+    -1001255287603 all name the same supergroup. Sources stay configured for the
+    add runs; this only keeps a harvest from paging a group whose members are
+    almost never addable (قصر جميله: 22% have usernames, about 5% are plausibly
+    female, so a 10,000-member page buys a few hundred women).
+    """
+    key = (source_key(ref) or "").lstrip("-")
+    for t in skip or []:
+        t = str(t).strip().lstrip("-")
+        if t and t in key:
+            return True
+    return False
+
+
 def gender_cached(st, uid, cand):
     """The verdict already known for this person, without asking Gemini."""
     hit = (st.get("gender") or {}).get(str(uid))
@@ -2319,6 +2336,13 @@ async def run_harvest(settings, passes=8, multi=False):
     st = load_state()
     deadline = make_deadline(settings)
     sources = all_sources(settings)
+    _skip = [t for t in (os.environ.get("HARVEST_SKIP") or "").split(",") if t.strip()]
+    if _skip:
+        _kept = [x for x in sources if not harvest_skipped(x, _skip)]
+        if len(_kept) != len(sources):
+            log(f"harvest: skipping {len(sources) - len(_kept)} source(s) on HARVEST_SKIP "
+                f"({', '.join(_skip)})")
+        sources = _kept
     acc = specs[0]
     client = TelegramClient(StringSession(acc["session"]), int(api_id), api_hash,
                             flood_sleep_threshold=0)

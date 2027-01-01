@@ -94,6 +94,7 @@ jobs:
           TG_SESSION: ${{ secrets.TG_SESSION }}
           TG_SESSIONS: ${{ secrets.TG_SESSIONS }}
           TG_ACCOUNT: ${{ steps.slot.outputs.account }}
+          HARVEST_SKIP: ${{ vars.HARVEST_SKIP }}
           STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
