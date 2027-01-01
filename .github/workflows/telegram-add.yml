@@ -37,6 +37,9 @@ on:
       pace_max:
         description: "longest gap between invites in this run, seconds"
         default: "130"
+      sample:
+        description: "hash-audit only: how many stored hashes to resolve per account"
+        default: "20"
 
 permissions:
   contents: write
@@ -212,6 +215,7 @@ jobs:
           RUN_CATCH_UP: ${{ steps.slot.outputs.catch_up }}
           RUN_PACE_MIN: ${{ inputs.pace_min }}
           RUN_PACE_MAX: ${{ inputs.pace_max }}
+          RUN_SAMPLE: ${{ inputs.sample }}
           STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MONITOR_CHAT: ${{ secrets.MONITOR_CHAT }}
@@ -223,7 +227,7 @@ jobs:
           elif [ "${RUN_MODE:-run}" = "whoami" ]; then
             python runner.py --settings settings.json --whoami 2>&1 | tee /tmp/bot_out.txt
           elif [ "${RUN_MODE:-run}" = "hash-audit" ]; then
-            python runner.py --settings settings.json --hash-audit --sample 20 2>&1 | tee /tmp/bot_out.txt
+            python runner.py --settings settings.json --hash-audit --sample "${RUN_SAMPLE:-20}" 2>&1 | tee /tmp/bot_out.txt
           elif [ "${RUN_MODE:-run}" = "reset-hashes" ]; then
             python runner.py --settings settings.json --reset-hashes "${TG_ACCOUNT:-}" 2>&1 | tee /tmp/bot_out.txt
           elif [ "${RUN_MODE:-run}" = "harvest" ]; then
