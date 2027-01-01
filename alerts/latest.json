@@ -1,21 +1,25 @@
 {
-  "ts": "2026-12-31T15:07:28+0000",
+  "ts": "2027-01-01T10:50:54+0200",
   "account": "mohamed3",
-  "target": "t1",
-  "error": "UserIdInvalidError 3 in the run, 3 in a row",
-  "added_before_stop": 13,
-  "state_saved_at": "2026-12-31 15:07:28",
+  "target": "t3",
+  "error": "9 attempts for 3 adds",
+  "added_before_stop": 3,
+  "state_saved_at": "2027-01-01 10:50:54",
   "checkpoint": {
     "account": "mohamed3",
-    "day": "2026-12-31",
-    "target": "t1",
-    "last_uid": "831097981",
-    "half": "evening",
-    "per_channel": {},
-    "account_today": 13,
-    "at": "2026-12-31 15:07:28",
-    "note": "UserIdInvalidError pattern"
+    "day": "2027-01-01",
+    "target": "t3",
+    "last_uid": "915722651",
+    "half": "morning",
+    "per_channel": {
+      "t2": 1,
+      "t1": 1,
+      "t3": 1
+    },
+    "account_today": 3,
+    "at": "2027-01-01 10:50:54",
+    "note": "attempt ratio"
   },
-  "note": "hashes not trusted",
+  "note": "attempt/add ratio above double",
   "source": "telegram-add-actions"
 }
