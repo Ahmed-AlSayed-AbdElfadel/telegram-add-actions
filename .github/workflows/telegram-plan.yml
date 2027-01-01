@@ -143,7 +143,15 @@ jobs:
                   headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
                            "Accept": "application/vnd.github+json",
                            "Content-Type": "application/json"})
-              with urllib.request.urlopen(req, timeout=30) as r:
-                  print("dispatched %s at %s with pace %d-%d (http %s)"
-                        % (acct, datetime.datetime.now(CAIRO).strftime("%H:%M"), lo, hi, r.status), flush=True)
+              # One rejected dispatch must not kill the rest of the session: on
+              # 1 Jan the add workflow was disabled by a stop two minutes before
+              # main's slot, this raised HTTP 422, and the plan died with
+              # mohamed2's and ahmed2's dispatches never attempted.
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      print("dispatched %s at %s with pace %d-%d (http %s)"
+                            % (acct, datetime.datetime.now(CAIRO).strftime("%H:%M"), lo, hi, r.status), flush=True)
+              except Exception as e:
+                  print("could not dispatch %s at %s: %s - continuing with the next account"
+                        % (acct, datetime.datetime.now(CAIRO).strftime("%H:%M"), e), flush=True)
           PY
