@@ -1104,7 +1104,7 @@ async def build_entity_cache(client, deadline=None):
 
 
 async def harvest_source(client, src, alias, st, settings, me_id, deadline, entity_cache=None,
-                         account=None):
+                         account=None, stats=None):
     from telethon.tl.types import ChannelParticipantsAdmins
 
     scan = settings.get("scan") or {}
@@ -1122,6 +1122,10 @@ async def harvest_source(client, src, alias, st, settings, me_id, deadline, enti
             # group, so for a new account this is normally "not a member yet",
             # not a broken source. Say which it is.
             who = account or "main"
+            if stats is not None:
+                stats["unreadable"] = int(stats.get("unreadable", 0)) + 1
+                if type(e).__name__ == "ValueError":
+                    stats["not_member"] = int(stats.get("not_member", 0)) + 1
             if type(e).__name__ == "ValueError":
                 log(f"source {alias} skipped: {who} is not in it (no entity for this account)")
             else:
@@ -2218,7 +2222,37 @@ async def run_hash_audit(settings, sample=20):
     return 0
 
 
-async def run_harvest(settings, passes=8):
+def harvest_plan(names, total):
+    """Order and minutes for a harvest run that reads with every account.
+
+    main is the account that sits in the sources, so it carries half the window;
+    the others split the other half. An account that hands its minutes back (it
+    can see almost none of the sources) leaves them for main at the end, so the
+    window is spent where the reading is possible instead of on accounts that
+    can read nothing.
+    """
+    names = [n for n in names if n]
+    if not names:
+        return []
+    main = "main" if "main" in names else names[0]
+    others = [n for n in names if n != main]
+    half = max(4, int(round(total / 2.0)))
+    plan = [(main, half)]
+    if others:
+        each = max(4, int((total - half) // len(others)))
+        plan += [(n, each) for n in others]
+    return plan
+
+
+def harvest_give_up(not_member, sources):
+    """An account that cannot see three quarters of the sources reads almost
+    nothing, so it should not keep spending the window."""
+    if sources <= 0:
+        return False
+    return int(not_member) >= max(3, int(0.75 * sources))
+
+
+async def run_harvest(settings, passes=8, multi=False):
     """Deep harvest only: read every source as far as it goes, pass after pass,
     until a pass adds nobody new or the time budget runs out. No invites, no
     targets, no messages - only the pool in the encrypted state grows."""
@@ -2229,14 +2263,24 @@ async def run_harvest(settings, passes=8):
         _names = [a["name"] for a in load_accounts()]
         if len(_names) > 1:
             _total = int((settings.get("run") or {}).get("max_minutes", 45))
-            _slice = max(4, _total // len(_names))
-            for _n in _names:
+            _plan = harvest_plan(_names, _total)
+            _started = time.monotonic()
+            for _n, _mins in _plan:
                 os.environ["TG_ACCOUNT"] = _n
-                settings.setdefault("run", {})["max_minutes"] = _slice
-                log(f"harvest: {_n} gets {_slice} of {_total} minutes of this run")
-                _rc = await run_harvest(settings, passes)
-                if _rc not in (0, None):
+                settings.setdefault("run", {})["max_minutes"] = _mins
+                log(f"harvest: {_n} gets {_mins} of {_total} minutes of this run")
+                _rc = await run_harvest(settings, passes, multi=True)
+                if _rc == 4:
+                    log(f"harvest: {_n} sees too few of the sources; its minutes go to main")
+                elif _rc not in (0, None):
                     log(f"harvest: {_n} ended with {_rc}; continuing with the next account")
+            _left = int(_total - (time.monotonic() - _started) / 60.0)
+            if _left >= 4:
+                _who = "main" if "main" in _names else _names[0]
+                os.environ["TG_ACCOUNT"] = _who
+                settings.setdefault("run", {})["max_minutes"] = _left
+                log(f"harvest: {_left} minutes left over; {_who} reads with them")
+                await run_harvest(settings, passes, multi=True)
             os.environ.pop("TG_ACCOUNT", None)
             return 0
     from telethon import TelegramClient
@@ -2267,6 +2311,7 @@ async def run_harvest(settings, passes=8):
             before_w = usable_women(st, settings)
             before_all = len(st.get("candidates") or {})
             read = 0
+            stats = {}
             for i, src in enumerate(sources):
                 ref = src.get("id") if isinstance(src, dict) else src
                 if ref is None or str(ref).strip() == "":
@@ -2277,7 +2322,8 @@ async def run_harvest(settings, passes=8):
                 try:
                     read += await harvest_source(client, ref, f"s{i+1}", st, settings,
                                                  getattr(me, "id", None), deadline,
-                                                 entity_cache=cache, account=acc["name"])
+                                                 entity_cache=cache, account=acc["name"],
+                                                 stats=stats)
                 except RunStopped:
                     raise
                 except Exception as e:
@@ -2287,6 +2333,11 @@ async def run_harvest(settings, passes=8):
                 save_state(st)
                 await asyncio.sleep(2.5)   # breathe between sources as well
             save_state(st)
+            if multi and p == 1 and harvest_give_up(stats.get("not_member", 0), len(sources)):
+                readable = len(sources) - int(stats.get("unreadable", 0))
+                log(f"harvest: {acc['name']} can read {readable} of {len(sources)} sources; "
+                    f"not spending the rest of this run on it")
+                return 4
             after_w = usable_women(st, settings)
             after_all = len(st.get("candidates") or {})
             log(f"harvest pass {p}: read {read}, pool {after_all} people "
